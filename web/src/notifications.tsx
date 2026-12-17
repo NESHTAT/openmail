@@ -1,21 +1,96 @@
 import { useEffect, useRef, useState } from "react";
 import type { Me } from "./main";
 import { client } from "./client";
+import { localDay } from "./memory";
 
 type Box = Me["accounts"][number];
-const key = (box: Box) => `openmail:notify:${box.id}`;
+const options = {
+  mail: "Новая почта",
+  morning: "Утренняя сводка",
+  deadlines: "Сроки и просрочки",
+};
+type Kind = keyof typeof options;
+const kinds = Object.keys(options) as Kind[];
+const key = (box: Box, kind: Kind = "mail") =>
+  `openmail:notify:${box.id}` + (kind === "mail" ? "" : `:${kind}`);
 const supported = window.isSecureContext && "Notification" in window;
 
-function show(body: string) {
-  const notice = new Notification("OpenMail", { body, tag: "openmail-inbox" });
+function show(body: string, tag = "openmail-inbox", open?: () => void) {
+  const notice = new Notification("OpenMail", { body, tag });
   notice.onclick = () => {
     window.focus();
+    open?.();
     notice.close();
   };
 }
 
-export function useMailNotifications(accounts: Box[]) {
+function daily(box: Box, open: () => void) {
+  const now = new Date();
+  const hour = now.getHours();
+  if (hour < 9 || hour >= 21) return;
+  const day = localDay(now);
+  const ready = (kind: Kind) => {
+    const stored = localStorage.getItem(key(box, kind));
+    return stored !== null && stored !== day;
+  };
+  const morning = hour < 12 && ready("morning");
+  const due = box.next_due && box.next_due <= day && ready("deadlines");
+  if (!morning && !due) return;
+  const text = morning
+    ? due
+      ? "Утренняя сводка готова. Есть сроки на сегодня или просрочки."
+      : "Утренняя сводка готова. Откройте раздел «Сегодня»."
+    : "Проверьте сроки на сегодня и просрочки в разделе «Сегодня».";
+  show(text, `openmail-today-${box.id}`, open);
+  if (morning) localStorage.setItem(key(box, "morning"), day);
+  if (due) localStorage.setItem(key(box, "deadlines"), day);
+}
+
+export function useMailNotifications(
+  accounts: Box[],
+  updated: number,
+  open: (id: string) => void,
+) {
   const previous = useRef(new Map<string, number>());
+  const current = useRef(accounts);
+  useEffect(() => {
+    current.current = accounts;
+    return () => {
+      current.current = [];
+    };
+  }, [accounts]);
+  useEffect(() => {
+    if (!supported || Notification.permission !== "granted") return;
+    for (const box of accounts) {
+      if (
+        !box.host ||
+        !kinds.some(
+          (kind) =>
+            kind !== "mail" && localStorage.getItem(key(box, kind)) !== null,
+        )
+      )
+        continue;
+      const active = () => current.current.some((item) => item.id === box.id);
+      const send = () => {
+        if (active())
+          daily(box, () => {
+            if (active()) open(box.id);
+          });
+      };
+      // Recheck the day inside the lock when several tabs refresh together.
+      if (navigator.locks) {
+        void navigator.locks
+          .request(`openmail-daily-${box.id}`, send)
+          .catch(() => {});
+      } else {
+        try {
+          send();
+        } catch {
+          /* Notification support may change at runtime. */
+        }
+      }
+    }
+  }, [accounts, updated]);
   useEffect(() => {
     // React Query pauses its normal polling in hidden tabs.
     const timer = window.setInterval(() => {
@@ -23,7 +98,9 @@ export function useMailNotifications(accounts: Box[]) {
         document.hidden &&
         supported &&
         Notification.permission === "granted" &&
-        accounts.some((box) => localStorage.getItem(key(box)) !== null)
+        accounts.some((box) =>
+          kinds.some((kind) => localStorage.getItem(key(box, kind)) !== null),
+        )
       ) {
         void client.refetchQueries(
           { queryKey: ["me"], exact: true },
@@ -66,10 +143,15 @@ export function MailNotifications({ accounts }: { accounts: Box[] }) {
   const [busy, setBusy] = useState(false);
   if (!boxes.length) return null;
   const blocked = supported && Notification.permission === "denied";
-  async function toggle(box: Box, enabled: boolean) {
+  async function toggle(box: Box, kind: Kind, enabled: boolean) {
     setError("");
     if (enabled) {
-      localStorage.removeItem(key(box));
+      if (
+        kind !== "mail" &&
+        localStorage.getItem(key(box, kind)) === localDay()
+      )
+        localStorage.setItem(key(box, kind) + ":last", localDay());
+      localStorage.removeItem(key(box, kind));
       refresh((n) => n + 1);
       return;
     }
@@ -79,8 +161,12 @@ export function MailNotifications({ accounts }: { accounts: Box[] }) {
         setError("Разрешите уведомления в настройках браузера.");
         return;
       }
-      show("Уведомления о новой почте включены");
-      localStorage.setItem(key(box), String(box.arrival ?? 0));
+      show(`Уведомления включены: ${options[kind].toLowerCase()}`);
+      const initial =
+        kind === "mail"
+          ? String(box.arrival ?? 0)
+          : localStorage.getItem(key(box, kind) + ":last") || "";
+      localStorage.setItem(key(box, kind), initial);
     } catch {
       setError("Браузер не смог показать уведомление на этом устройстве.");
     } finally {
@@ -89,32 +175,38 @@ export function MailNotifications({ accounts }: { accounts: Box[] }) {
   }
   return (
     <>
-      <h2>Уведомления о новой почте</h2>
+      <h2>Уведомления</h2>
       <div className="pref-panel">
         <div className="pref-row">
           <p>
-            Пока OpenMail открыт в этом браузере, после синхронизации появится
-            уведомление без адреса, темы и текста письма.
+            Пока OpenMail открыт, уведомления приходят без адреса, темы и текста
+            писем. Сводка — с 9:00 до 12:00, напоминание об открытых сроках — с
+            9:00 до 21:00 по местному времени. Каждое — один раз в день.
           </p>
         </div>
         {!supported ? (
           <p>Нужен браузер с поддержкой уведомлений и HTTPS или localhost.</p>
         ) : (
           boxes.map((box) => {
-            const enabled = localStorage.getItem(key(box)) !== null;
             return (
-              <div className="pref-row" key={box.id}>
-                <div>
-                  <strong>{box.login}</strong>
-                </div>
-                <button
-                  aria-pressed={enabled}
-                  disabled={busy || (blocked && !enabled)}
-                  aria-label={`Уведомления: ${box.login}`}
-                  onClick={() => toggle(box, enabled)}
-                >
-                  {enabled ? "Выключить" : "Включить"}
-                </button>
+              <div className="pref-row alert-options" key={box.id}>
+                <strong>{box.login}</strong>
+                {kinds.map((kind) => {
+                  const enabled = localStorage.getItem(key(box, kind)) !== null;
+                  return (
+                    <div key={kind}>
+                      <span>{options[kind]}</span>
+                      <button
+                        aria-pressed={enabled}
+                        disabled={busy || (blocked && !enabled)}
+                        aria-label={`${options[kind]}: ${box.login}`}
+                        onClick={() => toggle(box, kind, enabled)}
+                      >
+                        {enabled ? "Выключить" : "Включить"}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             );
           })
