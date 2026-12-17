@@ -2,6 +2,7 @@ import json
 import os
 import secrets
 import time
+from collections import Counter
 from pathlib import Path
 
 from sqlalchemy import select
@@ -57,6 +58,7 @@ def tick():
         folders = dict(row.folders or {})
         pending = False
         added = 0
+        scans = {}
         for folder in ["INBOX", *folders]:
             if folders.get(folder) == "off":
                 continue
@@ -67,13 +69,21 @@ def tick():
                 known = {
                     (r.epoch, r.uid): r
                     for r in c.execute(
-                        select(m.c.id, m.c.uid, m.c.epoch, m.c.unread).where(
+                        select(m.c.id, m.c.uid, m.c.epoch, m.c.unread, m.c.mime_sha256).where(
                             m.c.account == row.id, m.c.folder == folder
                         )
                     )
                 }
             try:
-                snapshot = client.snapshot(row.days, set(known), folder, deadline)
+                # Upgrade old rows in bounded batches only when archive sync is enabled.
+                recheck = {
+                    key
+                    for key, r in known.items()
+                    if r.mime_sha256 is None
+                    and folder in ("INBOX", "ARCHIVE")
+                    and folders.get("ARCHIVE") not in (None, "off")
+                }
+                snapshot = client.snapshot(row.days, set(known), folder, deadline, recheck)
             except AuthorizationExpired:
                 raise
             except Exception as exc:
@@ -81,14 +91,21 @@ def tick():
                     raise
                 folders[folder] = "missing" if isinstance(exc, FolderUnavailable) else "error"
                 continue
-            with engine.begin() as c:
-                if not c.scalar(select(a.c.id).where(guard).with_for_update()):
-                    return True
-                pending |= reconcile(c, row.id, folder, known, *snapshot)
-            added += len(snapshot[2])
+            epoch, flags, fresh, retained = snapshot
+            pending |= any((epoch, uid) in recheck and uid not in fresh for uid in flags)
+            scans[folder] = (known, epoch, flags, fresh, retained)
             if folder != "INBOX":
                 folders[folder] = "ready"
         with engine.begin() as c:
+            if not c.scalar(select(a.c.id).where(guard).with_for_update()):
+                return True
+            # No IMAP calls under the lock. A move and both folder snapshots
+            # must commit together, or a stale worker could delete local edits.
+            if folders.get("ARCHIVE") not in (None, "off"):
+                preserve_moves(c, row.id, scans)
+            for folder, scan in scans.items():
+                pending |= reconcile(c, row.id, folder, *scan)
+                added += sum((scan[1], uid) not in scan[0] for uid in scan[3])
             c.execute(
                 a.update()
                 .where(guard)
@@ -123,6 +140,76 @@ def tick():
     return True
 
 
+def preserve_moves(c, account, scans):
+    """Keep the original row and its foreign keys for unambiguous folder changes."""
+    counts = Counter()
+    missing = {}
+    arrivals = {}
+    incomplete = set()
+    for folder in ("INBOX", "ARCHIVE"):
+        if folder not in scans:
+            incomplete.add(folder)
+            continue
+        known, epoch, flags, fresh, retained = scans[folder]
+        if any((epoch, uid) not in known and uid not in fresh for uid in flags):
+            incomplete.add(folder)
+        for (old, uid), row in known.items():
+            if not row.mime_sha256:
+                continue
+            counts[row.mime_sha256] += 1
+            if old == epoch and uid not in flags and uid not in retained:
+                missing[row.mime_sha256] = (folder, (old, uid), row)
+        for uid, item in fresh.items():
+            digest = item.get("mime_sha256")
+            if digest:
+                counts[digest] += 1
+                if (epoch, uid) not in known:
+                    arrivals[digest] = (folder, uid)
+
+    # A missing destination or the 25-message batch limit isn't proof of deletion.
+    for src, dst in (("INBOX", "ARCHIVE"), ("ARCHIVE", "INBOX")):
+        if src in scans and dst in incomplete:
+            known, epoch, flags, _, _ = scans[src]
+            for key in list(known):
+                if key[0] == epoch and key[1] not in flags:
+                    del known[key]
+
+    for digest in missing.keys() & arrivals.keys():
+        src, key, row = missing[digest]
+        dst, uid = arrivals[digest]
+        if src == dst or dst in incomplete or counts[digest] != 2:
+            continue
+        known, epoch, flags, fresh, _ = scans[dst]
+        state = c.execute(
+            select(m.c.analysis, m.c.task)
+            .where(m.c.account == account, m.c.id == row.id)
+            .with_for_update()
+        ).one()
+        item = fresh.pop(uid)
+        analysis = analyze(item["subject"], item["body"])
+        if dst == "ARCHIVE":
+            analysis.update(reply=False, requests=[])
+        if "ai" in state.analysis:
+            analysis["ai"] = state.analysis["ai"]
+        task = state.task
+        if task in (None, "предложено"):
+            task = "предложено" if dst == "INBOX" and analysis["task"] else None
+        c.execute(
+            m.update()
+            .where(m.c.account == account, m.c.id == row.id)
+            .values(
+                folder=dst,
+                epoch=epoch,
+                uid=uid,
+                unread=int(flags[uid]),
+                analysis=analysis,
+                task=task,
+            )
+        )
+        del scans[src][0][key]
+        known[(epoch, uid)] = row
+
+
 def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
     for (old, uid), r in known.items():
         if old == epoch and uid in retained:
@@ -141,6 +228,13 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
         elif r.unread != flags[uid]:
             c.execute(m.update().where(m.c.id == r.id).values(unread=int(flags[uid])))
     for uid, item in fresh.items():
+        if (epoch, uid) in known:
+            c.execute(
+                m.update()
+                .where(m.c.id == known[epoch, uid].id)
+                .values(mime_sha256=item["mime_sha256"])
+            )
+            continue
         c.execute(m.insert().values(**record(account, epoch, uid, flags[uid], item, folder)))
     return any((epoch, i) not in known and i not in fresh for i in flags)
 

@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from backend import connector, worker
-from backend.db import accounts, engine
+from backend.db import accounts, engine, messages
 
 
 class FixtureIMAP(socketserver.StreamRequestHandler):
@@ -31,8 +31,10 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
                     continue
             elif cmd.startswith(b"LIST "):
                 reply = state.get("folders", b'* LIST (\\Sent) "/" "Sent Items"\r\n')
-            elif cmd in (b"EXAMINE INBOX", b'EXAMINE "Sent Items"'):
+            elif cmd in (b"EXAMINE INBOX", b'EXAMINE "Sent Items"', b'EXAMINE "Archive"'):
                 state.setdefault("selected", []).append(cmd)
+                if cmd == b'EXAMINE "Archive"':
+                    state = state["archive"]
                 reply = b"* OK [UIDVALIDITY %d] epoch\r\n" % state["epoch"]
             elif cmd.startswith(b"UID SEARCH SINCE "):
                 if state["fail"]:
@@ -49,11 +51,11 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
                     reply += b"* 1 FETCH (UID %d FLAGS (%s) RFC822.SIZE %d)\r\n" % (
                         uid,
                         state["flags"],
-                        len(state["message"]),
+                        len(state.get("messages", {}).get(uid, state["message"])),
                     )
             elif b"BODY.PEEK[]" in cmd:
                 state["reads"] += 1
-                data = state["message"]
+                data = state.get("messages", {}).get(int(cmd.split()[2]), state["message"])
                 reply = (
                     b"* 1 FETCH (UID %s BODY[]<0> {%d}\r\n" % (cmd.split()[2], len(data))
                     + data
@@ -210,6 +212,73 @@ def test_folder_isolation(stand, register):
     assert c.post(url, json=dict(data, enabled=False)).is_success
     assert worker.tick()
     assert c.get("/api/me").json()["accounts"][0]["folders"]["SENT"] == "off"
+
+
+@pytest.mark.parametrize("case", ["move", "different", "duplicate", "retry", "legacy", "batch"])
+def test_archive_continuity(stand, register, case):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    stand.update(ids=[1], folders=b'* LIST (\\Archive) "/" "Archive"\r\n')
+    archive = stand["archive"] = dict(stand, ids=[], epoch=20, flags=b"\\Seen")
+    assert c.post("/api/folders/" + box, json=dict(folder="ARCHIVE", enabled=True)).is_success
+
+    def sync():
+        with engine.begin() as db:
+            db.execute(accounts.update().values(due=0))
+        assert worker.tick()
+        return c.get("/api/mail/" + box).json()
+
+    (original,) = sync()
+    mid = original["id"]
+    assert c.post("/api/message/" + mid, json=dict(task="принято", draft="Спасибо")).is_success
+    note = dict(
+        quote="Проверьте документ.", note="Проверить", kind="mine", due="2030-01-02", confirmed=True
+    )
+    assert c.post("/api/memory/confirm/" + mid, json=note).is_success
+    if case == "legacy":
+        with engine.begin() as db:
+            db.execute(messages.update().values(mime_sha256=None))
+        stand.update(ids=[], outside=[1])
+        assert sync()[0]["draft"] == "Спасибо"
+        stand.update(ids=[1], outside=[])
+        assert sync()[0]["id"] == mid
+        assert stand["reads"] == 2
+    stand["ids"] = []
+    archive["ids"] = [5]
+    if case == "batch":
+        archive["ids"] = list(range(1, 27))
+        archive["messages"] = {uid: stand["message"] + str(uid).encode() for uid in range(1, 26)}
+        assert any(r["id"] == mid and r["draft"] == "Спасибо" for r in sync())
+        assert any(r["id"] == mid and r["uid"] == 26 and r["draft"] == "Спасибо" for r in sync())
+        return
+    if case == "different":
+        archive["message"] += b"\r\nchanged"
+    if case == "duplicate":
+        archive["ids"].append(6)
+    if case == "retry":
+        archive["fail"] = True
+        assert sync()[0]["draft"] == "Спасибо"
+        archive["fail"] = False
+    rows = sync()
+    if case in ("different", "duplicate"):
+        assert len(rows) == len(archive["ids"])
+        assert all(r["id"] != mid and not r["draft"] for r in rows)
+        return
+    (moved,) = rows
+    assert (moved["folder"], moved["id"], moved["uid"], moved["unread"]) == ("ARCHIVE", mid, 5, 0)
+    assert moved["draft"] == "Спасибо" and moved["task"] == "принято"
+    archive["ids"] = []
+    stand["ids"] = [9]
+    (back,) = sync()
+    assert (back["folder"], back["id"], back["draft"], back["task"]) == (
+        "INBOX",
+        mid,
+        "Спасибо",
+        "принято",
+    )
+    assert c.get("/api/memory/" + box).json()[0]["due"] == note["due"]
 
 
 def test_imap_to_draft(stand, register, monkeypatch):
