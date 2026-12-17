@@ -1,13 +1,13 @@
 """Read-only local tools. Only the authenticated user's question selects a tool."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
 from .db import accounts, documents, memory
 from .db import messages as m
-from .followups import inferred_cards, report, scan
+from .followups import inferred_cards, report, scan, sent_hint
 from .memory import entries
 
 
@@ -106,8 +106,143 @@ def suggestion(subject, late):
     return f"Здравствуйте! Спасибо за письмо {topic}. Подскажите, пожалуйста, в каком формате вам удобнее получить результат?"
 
 
+def monthly_review(db, owner, account, question, offset, minutes):
+    now = datetime.now(timezone(timedelta(minutes=minutes)))
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=29)
+    today = now.date().isoformat()
+    # Resolve replies against the whole period before narrowing to a topic:
+    # an answer in the same thread need not repeat the search term.
+    term = (
+        re.search(r'[«"]([^»"]+)[»"]', question)
+        or re.search(r"([\w.+-]+@[\w.-]+\.\w+)", question)
+        or re.search(r"(?:месяц(?:а)?|30 дней|тридцать дней)\s*:\s*([^?!\n]+)", question)
+        or re.search(
+            r"\bс (?:компанией|поставщиком)\s+(?!за\b)([^,.?!]+?)(?:\s+за\b|[,.?!]|$)", question
+        )
+    )
+    needle = term[1].strip() if term else ""
+    supplier = not needle and "поставщик" in question
+    rows, notes = scan(
+        db,
+        owner,
+        account,
+        period=(int(start.timestamp()), int(now.timestamp())),
+        search_body=bool(needle or supplier),
+    )
+    scope = "Чтобы уточнить поиск, укажите компанию в кавычках или адрес почты."
+    if needle or supplier:
+        scope = (
+            f"Фильтр: «{needle}»."
+            if needle
+            else "Поставщики: поиск по словам «поставщик», «поставка», «отгрузка», «закупка» и их формам."
+        )
+
+        def matches(row):
+            text = "\n".join(
+                row[k] or "" for k in ("subject", "sender", "recipients", "body")
+            ).casefold()
+            return (
+                needle in text
+                if needle
+                else re.search(r"\b(?:поставщик|поставк|поставок|отгрузк|закупк)\w*", text)
+            )
+
+        rows = [r for r in rows if matches(r)]
+    selected = {r["id"]: r for r in rows}
+    active = [n for n in notes if n.message in selected and n.state == "active"]
+    cards = []
+
+    def peer(row):
+        return row["recipients"] if row["folder"] == "SENT" else row["sender"]
+
+    def draft(row, fallback):
+        return dict(draft=row["draft"] or fallback, saved=bool(row["draft"]))
+
+    for n in active:
+        row = selected[n.message]
+        late = bool(n.due and n.due < today)
+        label = {"mine": "Мы обещали", "theirs": "Нам обещали", "fact": "Подтверждённый факт"}[
+            n.kind
+        ]
+        if n.due:
+            status = "Просрочено" if late else "Срок сегодня" if n.due == today else "Срок"
+            label = f"{status} · {n.due} · {label}"
+        card = dict(
+            id=n.message,
+            key=n.id,
+            part=n.part,
+            subject=n.subject,
+            label=label,
+            late=late,
+            text=f"{peer(row)}\n{n.note}\n«{n.quote}»",
+        )
+        if n.kind == "theirs":
+            card.update(
+                draft(
+                    row,
+                    f"Здравствуйте! Подскажите, пожалуйста, как продвигается работа по договорённости «{n.note}»? Когда ждать результат?",
+                )
+            )
+        elif n.kind == "mine":
+            answer = f"Здравствуйте! Возвращаюсь к договорённости «{n.note}». " + (
+                "Первоначальный срок прошёл. Подскажите, пожалуйста, какой новый срок вам подойдёт?"
+                if late
+                else "Подскажите, пожалуйста, изменились ли ваши требования к результату?"
+            )
+            card.update(draft(row, answer))
+        cards.append(card)
+    needs = [r for r in rows if r["folder"] == "INBOX" and r["analysis"]["reply"]]
+    waiting = [r for r in rows if r["analysis"].get("waiting")]
+    for row in needs + waiting:
+        analysis = row["analysis"]
+        outgoing = row["folder"] == "SENT"
+        detail = analysis["waiting"] if outgoing else analysis["summary"]
+        answer = (
+            f"Здравствуйте! Возвращаюсь к вопросу: «{detail}». Подскажите, пожалуйста, когда сможете ответить?"
+            if outgoing
+            else suggestion(row["subject"], False)
+        )
+        cards.append(
+            dict(
+                id=row["id"],
+                key="reply:" + row["id"],
+                subject=row["subject"],
+                label="Жду ответа" if outgoing else "Ждут вашего ответа",
+                text=f"{analysis.get('waitingFor') or peer(row)}\n{detail}",
+                **draft(row, answer),
+            )
+        )
+    possible = inferred_cards([r for r in rows if r["folder"] == "SENT"])
+    cards.extend(possible)
+    summary = [
+        f"Разбор за 30 дней · {start:%d.%m.%Y} — {now:%d.%m.%Y}",
+        scope,
+        f"Загруженных писем в выборке: {len(rows)}.",
+        f"Открытые обязательства · Мы обещали: {sum(n.kind == 'mine' for n in active)}. Нам обещали: {sum(n.kind == 'theirs' for n in active)}.",
+        f"Просрочено: {sum(bool(n.due and n.due < today) for n in active)}. Срок сегодня: {sum(n.due == today for n in active)}.",
+        f"Ждут вашего ответа: {len(needs)}. Вы ждёте ответа: {len(waiting)}.",
+        f"Возможных обещаний для проверки: {len(possible)}.",
+    ]
+    window = db.scalar(
+        select(accounts.c.days).where(
+            accounts.c.owner == owner, accounts.c.id == account, accounts.c.host != ""
+        )
+    )
+    if window and window < 30:
+        summary.append(f"Окно синхронизации: {window} дн. Переписка за месяц может быть неполной.")
+    reply = "\n".join(summary) + sent_hint(db, owner, account)
+    return dict(reply=reply, sources=cards[offset : offset + 10], total=len(cards))
+
+
 def mailbox_report(db, owner, account, question, offset, timezone_minutes):
     q = question.strip().casefold().rstrip("?!., ")
+    if re.search(
+        r"\b(?:месяц|разбор месяца|итоги месяца|30 дней|тридцать дней)\b", q
+    ) and re.search(
+        r"разбор|разбери|договор[её]нност|обеща|обязательств|просроч|сводк|итоги|черновик|без ответа|ответить",
+        q,
+    ):
+        return monthly_review(db, owner, account, q, offset, timezone_minutes)
     if "без ответа" in q and not re.search(r"исходящ|отправлен|входящ|кому|кто", q):
         return report(db, owner, account, "both", offset, timezone_minutes)
     if "без ответа" in q and "входящ" in q:
