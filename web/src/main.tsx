@@ -4,6 +4,7 @@ import { Memory, Remember, Deadlines } from "./memory";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
 import { Settings } from "./settings";
+import { Projects } from "./projects";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
 import { Collecting, Courier, Pixels } from "./courier";
@@ -74,7 +75,7 @@ export type Me = {
     chatConsent?: boolean;
   };
 };
-type Message = {
+export type Message = {
   account: string;
   folder: string;
   id: string;
@@ -889,7 +890,7 @@ function Skeleton({ rows = 6 }: { rows?: number }) {
     </div>
   );
 }
-const tools = ["Сегодня", "Память"];
+const tools = ["Сегодня", "Память", "Проекты"];
 const syncing = (a: Account) =>
   ["Загрузка", "Синхронизация", "В очереди"].includes(a.state);
 function Workspace({
@@ -936,6 +937,7 @@ function Workspace({
   const [tool, setTool] = useState(
     tools.includes(initialPage) ? initialPage : "",
   );
+  const [project, selectProject] = useState("");
   const unified = tab === "Общая лента" && !tool;
   const extra = useQueries({
     queries: unified
@@ -1550,6 +1552,19 @@ function Workspace({
                     </>
                   )}
                 </section>
+              </div>
+            )}
+            {tool === "Проекты" && (
+              <div className="tool">
+                <Projects
+                  account={a.id}
+                  mail={list}
+                  selected={project}
+                  select={selectProject}
+                  open={showSource}
+                  loading={loading}
+                  failed={isError}
+                />
               </div>
             )}
             <div className="tool" hidden={tool !== "Память"}>

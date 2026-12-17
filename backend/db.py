@@ -85,6 +85,15 @@ accounts = Table(
     C("last_sync", I),
     UniqueConstraint("owner", "host", "login"),
 )
+projects = Table(
+    "projects",
+    schema,
+    pk(),
+    C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True),
+    C("name", T, nullable=False),
+    C("terms", JSON, nullable=False),
+    C("revision", I, nullable=False),
+)
 messages = Table(
     "messages",
     schema,
