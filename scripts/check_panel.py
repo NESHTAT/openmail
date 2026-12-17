@@ -11,10 +11,11 @@ root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as temp:
     profile = Path(temp)
     bundle = profile / "PanelCheck.app"
-    shutil.copytree(root / "dist/OpenMail.app", bundle)
+    shutil.copytree(root / "dist/OpenMail.app", bundle, symlinks=True)
     info = bundle / "Contents/Info.plist"
     data = plistlib.loads(info.read_bytes())
     data["CFBundleIdentifier"] = "ru.neshtat.openmail.panelcheck"
+    data["SUEnableAutomaticChecks"] = False
     info.write_bytes(plistlib.dumps(data))
     subprocess.run(
         [
@@ -25,6 +26,12 @@ with tempfile.TemporaryDirectory() as temp:
             "arm64-apple-macos13.0",
             "-D",
             "TEST_PANEL",
+            "-F",
+            bundle / "Contents/Frameworks",
+            "-Xlinker",
+            "-rpath",
+            "-Xlinker",
+            "@executable_path/../Frameworks",
             *sorted((root / "desktop/mac").glob("*.swift")),
             root / "tests/PanelCheck.swift",
             "-o",

@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import Sparkle
 import SwiftUI
 import WebKit
 
@@ -8,6 +9,14 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
   WKUIDelegate, WKDownloadDelegate, NSPopoverDelegate
 {
   let engine = Process()
+  lazy var updates = SPUStandardUpdaterController(
+    startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+
+  @objc func automaticChecks(_ item: NSMenuItem) {
+    let updater = updates.updater
+    updater.automaticallyChecksForUpdates.toggle()
+    item.state = updater.automaticallyChecksForUpdates ? .on : .off
+  }
   let control = Pipe()
   let output = Pipe()
   let panel = NSPopover()
@@ -87,6 +96,16 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
       withTitle: "Открывать при входе", action: #selector(loginItem(_:)), keyEquivalent: "")
     launch.target = self
     launch.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    main.addItem(.separator())
+    main.addItem(
+      withTitle: "Проверить обновления…",
+      action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: ""
+    ).target = updates
+    let checks = main.addItem(
+      withTitle: "Проверять обновления автоматически", action: #selector(automaticChecks(_:)),
+      keyEquivalent: "")
+    checks.target = self
+    checks.state = updates.updater.automaticallyChecksForUpdates ? .on : .off
     main.addItem(.separator())
     main.addItem(
       withTitle: "Скрыть OpenMail", action: #selector(NSApp.hide(_:)), keyEquivalent: "h")
