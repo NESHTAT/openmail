@@ -17,7 +17,7 @@ from .attachments import router as attachment_router
 from .auth import cipher, now, router, throttle, user
 from .connector import PROVIDERS, hosts, suggested_host
 from .db import accounts as a
-from .db import documents, engine
+from .db import documents, engine, memory
 from .db import messages as m
 from .followups import annotate
 from .intelligence import categories, converse, infer
@@ -91,6 +91,12 @@ def me(u=Depends(user)):
                 a.c.last_sync,
                 a.c.oauth,
                 a.c.folders,
+                a.c.inbox_cursor["sequence"].as_integer().label("arrival"),
+                select(func.min(memory.c.due))
+                .select_from(memory.join(m))
+                .where(m.c.account == a.c.id, memory.c.state == "active")
+                .scalar_subquery()
+                .label("next_due"),
                 select(func.count())
                 .select_from(m)
                 .where(m.c.account == a.c.id, m.c.folder == "INBOX", m.c.unread == 1)

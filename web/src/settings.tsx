@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { api, client, fields, useAction } from "./client";
 import { ModelSettings } from "./model-settings";
+import { MailNotifications } from "./notifications";
 import type { Me } from "./main";
 import "./settings.css";
 
@@ -251,6 +252,7 @@ export function Settings({
           )}
           {section === "Почта" && (
             <>
+              <MailNotifications accounts={me.accounts} />
               <h2>Почтовые ящики</h2>
               <div className="pref-panel">
                 {me.accounts.map((a) => (

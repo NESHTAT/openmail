@@ -34,6 +34,24 @@ def record(account, epoch, uid, unread, item, folder="INBOX"):
     )
 
 
+def inbox_cursor(previous, scan, pending):
+    """Emit one event per completed sync, never for initial import or UID reset."""
+    known, epoch, flags, fresh, _ = scan
+    cursor = dict(previous or {})
+    if cursor.get("epoch") != epoch:
+        cursor = dict(epoch=epoch, sequence=cursor.get("sequence", 0), high=0, importing=True)
+    if not cursor.get("importing") and any(
+        uid > cursor["high"] and flags[uid] and (epoch, uid) not in known for uid in fresh
+    ):
+        cursor["notify"] = True
+    if not pending:
+        cursor.pop("importing", None)
+        cursor["high"] = max(cursor["high"], max(flags, default=0))
+        if cursor.pop("notify", False):
+            cursor["sequence"] += 1
+    return cursor
+
+
 def tick():
     lease = secrets.token_hex()
     with engine.begin() as c:
@@ -117,6 +135,7 @@ def tick():
                 .values(
                     folders=folders,
                     move_candidates=candidates,
+                    inbox_cursor=inbox_cursor(row.inbox_cursor, scans["INBOX"], pending),
                     state="Загрузка" if pending else "Готово",
                     due=now() + (3 if pending else 900),
                     last_sync=now(),

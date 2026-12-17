@@ -4,6 +4,7 @@ import { Memory, Remember, Deadlines } from "./memory";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
 import { Settings } from "./settings";
+import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
 import { Collecting, Courier, Pixels } from "./courier";
 import { CategoryPicker } from "./category-picker";
@@ -46,6 +47,8 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  next_due?: string | null;
+  arrival?: number | null;
   folders?: Record<string, string>;
   unread: number;
   oauth?: string;
@@ -890,6 +893,7 @@ const tools = ["Сегодня", "Память"];
 const syncing = (a: Account) =>
   ["Загрузка", "Синхронизация", "В очереди"].includes(a.state);
 function Workspace({
+  briefingRequest,
   drafts,
   me,
   a,
@@ -902,6 +906,7 @@ function Workspace({
   controls: React.ReactNode;
   choose: (id: string) => void;
   initialPage: string;
+  briefingRequest: number;
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const {
@@ -955,6 +960,14 @@ function Workspace({
   const [chat, setChat] = useState(initialPage === "chat");
   const [dictation, setDictation] = useState(false);
   const [reading, read] = useState(false);
+  const lastRequest = useRef(briefingRequest);
+  useEffect(() => {
+    if (lastRequest.current === briefingRequest) return;
+    lastRequest.current = briefingRequest;
+    setTool("Сегодня");
+    read(false);
+    setChat(false);
+  }, [briefingRequest]);
   const searchField = useRef<HTMLInputElement>(null);
   useEffect(() => {
     function find(event: KeyboardEvent) {
@@ -1617,7 +1630,12 @@ function Workspace({
     </>
   );
 }
-function Cabinet({ me }: { me: Me }) {
+function Cabinet({ me, updated }: { me: Me; updated: number }) {
+  const [briefingRequest, requestBriefing] = useState(0);
+  useMailNotifications(me.accounts, updated, (account) => {
+    choose(account, "Сегодня");
+    requestBriefing((n) => n + 1);
+  });
   const drafts = useDrafts(me.email);
   const setup = location.search === "?setup=groq";
   const requested = new URLSearchParams(location.search).get("mailbox");
@@ -1700,6 +1718,7 @@ function Cabinet({ me }: { me: Me }) {
       )}
       {a ? (
         <Workspace
+          briefingRequest={briefingRequest}
           drafts={drafts}
           key={id}
           a={a}
@@ -1786,7 +1805,13 @@ function App() {
       ) : me.isError ? (
         "Сервер недоступен"
       ) : (
-        me.data && <Cabinet key={me.data.email} me={me.data} />
+        me.data && (
+          <Cabinet
+            key={me.data.email}
+            me={me.data}
+            updated={me.dataUpdatedAt}
+          />
+        )
       )}
     </>
   );
