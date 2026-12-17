@@ -4,6 +4,7 @@ import { Memory, Remember, Deadlines } from "./memory";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
 import { Settings } from "./settings";
+import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
 import { Collecting, Courier, Pixels } from "./courier";
 import { CategoryPicker } from "./category-picker";
@@ -46,6 +47,7 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  arrival?: number | null;
   folders?: Record<string, string>;
   unread: number;
   oauth?: string;
@@ -1618,6 +1620,7 @@ function Workspace({
   );
 }
 function Cabinet({ me }: { me: Me }) {
+  useMailNotifications(me.accounts);
   const drafts = useDrafts(me.email);
   const setup = location.search === "?setup=groq";
   const requested = new URLSearchParams(location.search).get("mailbox");

@@ -91,6 +91,7 @@ def me(u=Depends(user)):
                 a.c.last_sync,
                 a.c.oauth,
                 a.c.folders,
+                a.c.inbox_cursor["sequence"].as_integer().label("arrival"),
                 select(func.count())
                 .select_from(m)
                 .where(m.c.account == a.c.id, m.c.folder == "INBOX", m.c.unread == 1)
