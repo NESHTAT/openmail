@@ -1,6 +1,7 @@
 """Assemble an explicit allowlist of public files, without publishing."""
 
 import argparse
+import json
 import os
 import re
 from pathlib import Path
@@ -10,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--repository", default="NESHTAT/openmail")
 parser.add_argument("--released", action="store_true")
 parser.add_argument("--tag")
+parser.add_argument("--release-json", type=Path)
 args = parser.parse_args()
 repo = args.repository
 if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*", repo):
@@ -70,6 +72,7 @@ if args.released:
             ("Linux", "x64", "Linux-x86_64", "zip"),
         ]
         links = (
+            f'<div class="release-version">OpenMail {args.tag[1:]}</div>'
             '<div class="downloads">'
             + "".join(
                 f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.{ext}"><b>{system}</b><span>{arch} · {ext.upper()}</span></a>'
@@ -77,6 +80,24 @@ if args.released:
             )
             + "</div>"
         )
+        if args.release_json:
+            release = json.loads(args.release_json.read_text(encoding="utf-8"))
+            if release["tag_name"] != args.tag:
+                parser.error("Release metadata does not match tag")
+            digests = {a["name"]: a.get("digest") for a in release["assets"]}
+            links += '<details class="checksums"><summary>Проверить файлы по SHA-256</summary>'
+            for system, _, name, ext in platforms:
+                filename = f"OpenMail-{name}.{ext}"
+                digest = digests.get(filename) or ""
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                    parser.error(f"Missing or invalid SHA-256 for {filename}")
+                links += (
+                    f"<div><b>{system} · {ext.upper()}</b>"
+                    f'<button type="button" class="copy-button" aria-live="polite" '
+                    f'aria-label="Скопировать SHA-256 для {system}">Скопировать</button>'
+                    f"<code>{digest[7:]}</code></div>"
+                )
+            links += "</details>"
     html = html.replace(
         '<strong id="release">Приложение готовится к выпуску</strong>',
         links
