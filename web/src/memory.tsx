@@ -165,8 +165,7 @@ function useEntries(account: string) {
   });
 }
 
-function localDay() {
-  const today = new Date();
+export function localDay(today = new Date()) {
   return new Date(today.getTime() - today.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);

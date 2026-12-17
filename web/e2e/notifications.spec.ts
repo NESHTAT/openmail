@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
+test.use({ timezoneId: "Asia/Tokyo" });
+
 test("Уведомления: выбор ящика, приватность и отключение", async ({ page }) => {
   const origin = "http://127.0.0.1:18080";
   const headers = { "X-OpenMail": "1" };
@@ -20,13 +22,15 @@ test("Уведомления: выбор ящика, приватность и �
     await page.addInitScript(() => {
       Object.defineProperty(window, "Notification", {
         value: class {
-          static permission = "default";
+          static permission = "granted";
           static async requestPermission() {
             return (this.permission = "granted");
           }
           constructor(title: string, opts: NotificationOptions) {
             (window as any).captureNotice(JSON.stringify([title, opts]));
+            (window as any).notice = this;
           }
+          close() {}
         },
       });
     });
@@ -39,16 +43,19 @@ test("Уведомления: выбор ящика, приватность и �
       unread: 2,
       arrival: 5,
       days: 7,
+      next_due: "2027-01-03",
     }));
     await page.route("**/api/me", (route) =>
       route.fulfill({ json: { ...data, accounts: boxes } }),
     );
     await page.route("**/api/mail/*", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/memory/*", (route) => route.fulfill({ json: [] }));
+    await page.clock.setFixedTime(new Date("2027-01-01T08:55:00+09:00"));
     await page.goto(origin + "/app");
     await page.getByRole("button", { name: "Настройки", exact: true }).click();
     await page.getByRole("button", { name: "Почта", exact: true }).click();
     const toggle = page.getByRole("button", {
-      name: "Уведомления: one@example.org",
+      name: "Новая почта: one@example.org",
     });
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(notices).toHaveLength(0);
@@ -87,6 +94,37 @@ test("Уведомления: выбор ящика, приватность и �
     boxes[0].arrival++;
     await refresh();
     expect(notices).toHaveLength(2);
+    await page
+      .getByRole("button", { name: "Утренняя сводка: one@example.org" })
+      .click();
+    await page
+      .getByRole("button", { name: "Сроки и просрочки: one@example.org" })
+      .click();
+    await expect.poll(() => notices.length).toBe(4);
+    await page.clock.setFixedTime(new Date("2027-01-01T09:00:00+09:00"));
+    await refresh();
+    await expect.poll(() => notices.length).toBe(5);
+    expect(JSON.parse(notices[4])[1].body).toBe(
+      "Утренняя сводка готова. Откройте раздел «Сегодня».",
+    );
+    await page.evaluate(() => (window as any).notice.onclick());
+    await expect(page.locator(".day-summary")).toBeVisible();
+    await page.reload();
+    await page.getByLabel("Открыть меню").click();
+    await page.locator(".drawer").getByLabel("Настройки").click();
+    await page.getByRole("button", { name: "Почта", exact: true }).click();
+    await refresh();
+    expect(notices).toHaveLength(5);
+    await page.clock.setFixedTime(new Date("2027-01-03T09:05:00+09:00"));
+    await refresh();
+    await expect.poll(() => notices.length).toBe(6);
+    expect(JSON.parse(notices[5])[1].body).toBe(
+      "Утренняя сводка готова. Есть сроки на сегодня или просрочки.",
+    );
+    await page.clock.setFixedTime(new Date("2027-01-04T15:00:00+09:00"));
+    await refresh();
+    await expect.poll(() => notices.length).toBe(7);
+    expect(JSON.parse(notices[6])[1].body).toContain("Проверьте сроки");
   } finally {
     await page.request.post(origin + "/api/security?delete=true", {
       headers,

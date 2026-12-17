@@ -82,6 +82,22 @@
 .pref-row strong {
   font-weight: 570;
 }
+.pref-row.alert-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.alert-options > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+.pref-row.alert-options button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--tint);
+}
 .pref-content p {
   margin: 4px 0 0;
   font-size: 13px;

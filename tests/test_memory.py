@@ -18,7 +18,9 @@ def test_memory_requires_explicit_confirmation_and_source(register):
     assert c.post(path, json=data | dict(part=0)).status_code == 422
     assert other.post(path, json=data).status_code == 404
     assert c.get("/api/memory/" + box).json() == []
-    ref = c.post(path, json=data).json()
+    ref = c.post(path, json=data | dict(due="2026-01-03")).json()
+    assert c.get("/api/me").json()["accounts"][0]["next_due"] == "2026-01-03"
+    assert other.get("/api/me").json()["accounts"] == []
     assert other.get("/api/memory/" + box).status_code == 404
     assert c.get("/api/export").json()["accounts"][0]["memory"][0]["quote"] == data["quote"]
     query = {"question": "Что я обещал?"}
@@ -29,6 +31,7 @@ def test_memory_requires_explicit_confirmation_and_source(register):
     )
     assert other.post(edit, json=change).status_code == 404
     assert c.post(edit, json=change).is_success
+    assert c.get("/api/me").json()["accounts"][0]["next_due"] is None
     assert c.post(edit, json=change).status_code == 409
     assert not c.post("/api/agent/" + box, json=query).json()["sources"]
     delete = "/api/memory/delete/" + ref
