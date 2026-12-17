@@ -614,25 +614,6 @@ dialog p {
   margin: -14px 0 16px;
   font-size: 14px;
 }
-.checksums {
-  padding: 4px 0 14px;
-  margin-bottom: 14px;
-}
-.checksums div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 16px;
-  font-size: 13px;
-}
-.checksums code {
-  width: 100%;
-  overflow-wrap: anywhere;
-  user-select: all;
-  line-height: 1.5;
-}
 .downloads {
   display: grid;
   gap: 8px;

@@ -395,6 +395,3 @@ function copy(button, source) {
   };
 }
 copy(find("#copy"), draft);
-document.querySelectorAll(".checksums button").forEach((button) => {
-  copy(button, button.nextElementSibling);
-});
