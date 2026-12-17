@@ -64,12 +64,18 @@ def outgoing(body):
     return promises, question
 
 
-def participants(value):
+def correspondents(value):
     try:
-        addresses = {address.casefold() for _, address in getaddresses([value]) if "@" in address}
+        addresses = {
+            address.casefold(): name.strip()
+            for name, address in getaddresses([value])
+            if address.count("@") == 1 and not address.startswith("@") and not address.endswith("@")
+        }
     except ValueError:
-        addresses = set()
-    return addresses or ({value.strip().casefold()} - {""})
+        addresses = {}
+    if not addresses and value.strip() and "@" not in value:
+        return {value.strip().casefold(): value.strip()}
+    return addresses
 
 
 def annotate(rows, notes):
@@ -81,6 +87,7 @@ def annotate(rows, notes):
         if folder not in ("INBOX", "SENT", "ARCHIVE"):
             continue
         sent = folder == "SENT"
+        row["contacts"] = correspondents(row["recipients"] if sent else row["sender"])
         analysis = row["analysis"] = dict(row["analysis"])
         if AUTO.search(row["subject"]):
             analysis["reply"] = False
@@ -90,7 +97,7 @@ def annotate(rows, notes):
             analysis["promises"] = [q for q in promises if (row["id"], q) not in recorded]
         thread = row["thread"]
         when = row["received"]
-        people = participants(row["recipients"] if sent else row["sender"])
+        people = set(row["contacts"])
         if not thread or not when:
             if sent and request:
                 analysis["waiting"] = request
@@ -105,7 +112,8 @@ def annotate(rows, notes):
         if sent and request and pending:
             analysis["waiting"] = request
             if len(people) > 1:
-                analysis["waitingFor"] = ", ".join(sorted(pending))
+                row["pending_contacts"] = sorted(pending)
+                analysis["waitingFor"] = ", ".join(row["pending_contacts"])
         if not sent and people and not pending:
             analysis["reply"] = False
     return rows

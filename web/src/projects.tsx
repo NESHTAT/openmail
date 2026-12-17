@@ -21,13 +21,21 @@ const sections = {
   Договорённости: Bookmark,
 };
 
-function search(mail: Message[], terms: string[]) {
+export function search(mail: Message[], terms: string[]) {
   return mail.filter((m) => {
     if (!["INBOX", "SENT", "ARCHIVE"].includes(m.folder)) return false;
     const text = [m.subject, m.sender, m.recipients, ...m.files, m.body]
       .join("\n")
       .toLowerCase();
     return terms.some((term) => text.includes(term));
+  });
+}
+
+export function useProjects(account: string) {
+  return useQuery<Project[]>({
+    queryKey: ["projects", account],
+    queryFn: () => api("projects/" + account),
+    gcTime: 0,
   });
 }
 
@@ -51,77 +59,17 @@ export function Projects({
   failed: boolean;
 }) {
   const path = "projects/" + account;
-  const {
-    data: projects = [],
-    isPending,
-    isError,
-  } = useQuery<Project[]>({
-    queryKey: ["projects", account],
-    queryFn: () => api(path),
-    gcTime: 0,
-  });
-  const memory = useEntries(account);
+  const { data: projects = [], isPending, isError } = useProjects(account);
   const { busy, run } = useAction();
   const [editing, edit] = useState<Project | "new" | null>(null);
-  const [tab, choose] = useState("Письма");
-  const [limit, more] = useState(20);
   const current = projects.find((p) => p.id === selected) ?? projects[0];
   const source = editing === "new" ? null : editing;
   const rows = useMemo(
     () => (current ? search(mail, current.terms) : []),
     [mail, current],
   );
-  const byId = new Map(rows.map((m) => [m.id, m]));
-  const groups: Record<string, Item[]> = {
-    Письма: rows.map((message) => ({
-      message,
-      title: message.subject || "Без темы",
-      detail:
-        (message.folder === "SENT"
-          ? "Кому: " + message.recipients
-          : message.sender) +
-        " · " +
-        new Date(message.received * 1000).toLocaleDateString("ru"),
-    })),
-    Вложения: rows.flatMap((message) =>
-      message.files.map((title, part) => ({
-        message,
-        title,
-        part,
-        detail: message.subject,
-      })),
-    ),
-    Задачи: rows
-      .filter((m) => ["принято", "предложено"].includes(m.task))
-      .map((message) => ({
-        message,
-        title: message.analysis.task,
-        detail: message.task + " · " + message.subject,
-      })),
-    Договорённости: (memory.data ?? []).flatMap((n) => {
-      const message = byId.get(n.message);
-      if (!message || n.state !== "active") return [];
-      const due = n.due
-        ? (n.due < localDay() ? "Просрочено · " : "") + n.due + " · "
-        : "";
-      return [
-        {
-          message,
-          title: n.note,
-          detail:
-            due +
-            { mine: "Моё", theirs: "Жду от других", fact: "Факт" }[n.kind] +
-            " · " +
-            message.subject,
-          part: n.part ?? undefined,
-        },
-      ];
-    }),
-  };
   function display(id: string) {
     select(id);
-    choose("Письма");
-    more(20);
     edit(null);
   }
   const revisionPath = (p: Project) => `${path}/${p.id}?revision=${p.revision}`;
@@ -251,54 +199,148 @@ export function Projects({
               Удалить проект
             </button>
           </div>
-          <div
-            className="project-options"
-            role="group"
-            aria-label="Материалы проекта"
-          >
-            {Object.entries(sections).map(([name, Icon]) => (
-              <button
-                key={name}
-                aria-pressed={tab === name}
-                onClick={() => {
-                  choose(name);
-                  more(20);
-                }}
-              >
-                <Icon /> {name} · {groups[name].length}
-              </button>
-            ))}
-          </div>
-          {failed || (tab === "Договорённости" && memory.isError) ? (
-            <p role="alert">Не удалось загрузить материалы.</p>
-          ) : loading || (tab === "Договорённости" && memory.isPending) ? (
-            <p>Загружаю материалы…</p>
-          ) : !groups[tab].length ? (
-            <p>
-              {rows.length
-                ? "В этом разделе пока ничего нет."
-                : "Писем по этим правилам пока нет. Попробуйте другую фразу."}
-            </p>
-          ) : (
-            <div className="project-results">
-              {groups[tab]
-                .slice(0, limit)
-                .map(({ message, title, detail, part }, i) => (
-                  <button
-                    key={message.id + ":" + i}
-                    onClick={() => open(message.id, part)}
-                  >
-                    <strong>{title}</strong>
-                    <small>{detail}</small>
-                  </button>
-                ))}
-              {groups[tab].length > limit && (
-                <button onClick={() => more(limit + 20)}>Показать ещё</button>
-              )}
-            </div>
-          )}
+          <Materials
+            key={current.id}
+            account={account}
+            rows={rows}
+            open={open}
+            loading={loading}
+            failed={failed}
+          />
         </>
       )}
     </section>
+  );
+}
+
+export function Materials({
+  account,
+  rows,
+  open,
+  loading,
+  failed,
+  contacts,
+}: {
+  account: string;
+  rows: Message[];
+  open: (id: string, part?: number) => void;
+  loading: boolean;
+  failed: boolean;
+  contacts?: string[];
+}) {
+  const memory = useEntries(account);
+  const [tab, choose] = useState("Письма");
+  const [limit, more] = useState(20);
+  const byId = new Map(rows.map((m) => [m.id, m]));
+  const letters = rows.map((message) => ({
+    message,
+    title: message.subject || "Без темы",
+    detail:
+      (message.folder === "SENT"
+        ? "Кому: " + message.recipients
+        : message.sender) +
+      " · " +
+      new Date(message.received * 1000).toLocaleDateString("ru"),
+  }));
+  const groups: Record<string, Item[]> = {
+    Письма: letters,
+    Вложения: rows.flatMap((message) =>
+      message.files.map((title, part) => ({
+        message,
+        title,
+        part,
+        detail: message.subject,
+      })),
+    ),
+    Задачи: rows
+      .filter((m) => ["принято", "предложено"].includes(m.task))
+      .map((message) => ({
+        message,
+        title: message.analysis.task,
+        detail: message.task + " · " + message.subject,
+      })),
+    Договорённости: (memory.data ?? []).flatMap((n) => {
+      const message = byId.get(n.message);
+      if (!message || n.state !== "active") return [];
+      const due = n.due
+        ? (n.due < localDay() ? "Просрочено · " : "") + n.due + " · "
+        : "";
+      return [
+        {
+          message,
+          title: n.note,
+          detail:
+            due +
+            { mine: "Моё", theirs: "Жду от других", fact: "Факт" }[n.kind] +
+            " · " +
+            message.subject,
+          part: n.part ?? undefined,
+        },
+      ];
+    }),
+  };
+  if (contacts) {
+    groups["Ждут ответа"] = letters.filter(
+      ({ message: m }) => m.folder === "INBOX" && m.analysis.reply,
+    );
+    groups["Жду ответа"] = letters.filter(
+      ({ message: m }) =>
+        m.analysis.waiting &&
+        (!m.pending_contacts ||
+          m.pending_contacts.some((a) => contacts.includes(a))),
+    );
+  }
+  return (
+    <>
+      <div
+        className="project-options"
+        role="group"
+        aria-label={contacts ? "Материалы контактов" : "Материалы проекта"}
+      >
+        {Object.keys(groups).map((name) => {
+          const Icon = sections[name as keyof typeof sections] ?? Mail;
+          return (
+            <button
+              key={name}
+              aria-pressed={tab === name}
+              onClick={() => {
+                choose(name);
+                more(20);
+              }}
+            >
+              <Icon /> {name} · {groups[name].length}
+            </button>
+          );
+        })}
+      </div>
+      {failed || (tab === "Договорённости" && memory.isError) ? (
+        <p role="alert">Не удалось загрузить материалы.</p>
+      ) : loading || (tab === "Договорённости" && memory.isPending) ? (
+        <p>Загружаю материалы…</p>
+      ) : !groups[tab].length ? (
+        <p>
+          {rows.length
+            ? "В этом разделе пока ничего нет."
+            : "Писем по этим правилам пока нет. Попробуйте другую фразу."}
+        </p>
+      ) : (
+        <div className="project-results">
+          {groups[tab]
+            .slice(0, limit)
+            .map(({ message, title, detail, part }, i) => (
+              <button
+                key={message.id + ":" + i}
+                onClick={() => open(message.id, part)}
+              >
+                <strong>{title}</strong>
+                <small>{detail}</small>
+              </button>
+            ))}
+          {groups[tab].length > limit && (
+            <button onClick={() => more(limit + 20)}>Показать ещё</button>
+          )}
+        </div>
+      )}
+    </>
   );
 }

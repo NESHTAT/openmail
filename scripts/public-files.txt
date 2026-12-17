@@ -91,6 +91,7 @@ site/sphere.webp
 tests/conftest.py
 tests/corpus.json
 tests/test_chat.py
+tests/test_contacts.py
 tests/test_documents.py
 tests/test_followups.py
 tests/test_imap.py
@@ -107,6 +108,7 @@ uv.lock
 web/art/postmaster.mjs
 web/e2e/access.spec.ts
 web/e2e/chat-consent.spec.ts
+web/e2e/contacts.spec.ts
 web/e2e/folders.spec.ts
 web/e2e/followups.spec.ts
 web/e2e/journey.spec.ts
@@ -133,6 +135,7 @@ web/src/category-picker.tsx
 web/src/chat.css
 web/src/chat.tsx
 web/src/client.ts
+web/src/contacts.tsx
 web/src/courier.css
 web/src/courier.tsx
 web/src/main.tsx

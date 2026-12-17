@@ -26,8 +26,12 @@ type Source = {
   draft?: string;
   saved?: boolean;
 };
+export type Review = {
+  question: string;
+  scope: { project: string } | { contacts: string[] };
+};
 type Turn = {
-  project?: string;
+  scope?: Review["scope"];
   question: string;
   reply: string;
   sources: Source[];
@@ -38,7 +42,7 @@ type Turn = {
   offset?: number;
 };
 type Props = {
-  review?: { id: string; name: string };
+  review?: Review;
   reviewed: () => void;
   dictation: boolean;
   visible: boolean;
@@ -297,20 +301,14 @@ export function Chat({
   useEffect(() => {
     if (!review || busy) return;
     reviewed();
-    void send(
-      `Что происходит по проекту «${review.name}»?`,
-      false,
-      0,
-      false,
-      review.id,
-    );
+    void send(review.question, false, 0, false, review.scope);
   }, [review, busy]);
   async function send(
     text: string,
     model = false,
     offset = 0,
     approved = false,
-    project?: string,
+    scope?: Review["scope"],
   ) {
     const question = text.trim();
     if (!question || busy) return;
@@ -334,11 +332,11 @@ export function Chat({
       ?.sources.map((s) => s.id);
     wait(question);
     if (model) attach("");
-    if (!project) setDraft("");
+    if (!scope) setDraft("");
     input.current?.focus();
     try {
       const answer = await api("agent/" + account, {
-        project,
+        ...scope,
         question,
         timezone_minutes: -new Date().getTimezoneOffset(),
         offset,
@@ -351,7 +349,7 @@ export function Chat({
           ...old,
           {
             ...answer,
-            project,
+            scope,
             question,
             offset,
             model: model && !answer.localReport ? ai.model : undefined,
@@ -517,7 +515,7 @@ export function Chat({
                         false,
                         (t.offset || 0) + t.sources.length,
                         false,
-                        t.project,
+                        t.scope,
                       )
                     }
                   >
