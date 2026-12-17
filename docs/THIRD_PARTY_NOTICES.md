@@ -1,5 +1,7 @@
 # Предварительный аудит · 16.12.2026
 
+macOS: [Sparkle 2.11.0](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0) (MIT). Текст лицензии включён в `OpenMail.app/Contents/Resources/Sparkle-LICENSE`. Сборка сверяет SHA-256 дистрибутива.
+
 Начертание OpenMail: Manrope, SIL OFL 1.1, текст в `web/public/Manrope-LICENSE`.
 
 OCR: Pillow (MIT-CMU), Tesseract (Apache-2.0), языковые пакеты rus/eng и утилита `pdftoppm` из Poppler (GPL). CLI-компоненты устанавливаются из Debian при сборке контейнера parser, их двоичные файлы не входят в ZIP исходников.

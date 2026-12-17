@@ -27,18 +27,25 @@ def main():
                     name,
                     contents + "MacOS/OpenMail",
                     contents + "Resources/OpenMail.icns",
+                    contents + "Resources/Sparkle-LICENSE",
                     contents + "Resources/pixel-rest.png",
                     contents + "Resources/pixel-wave.png",
                     contents + "Resources/pixel-blink.png",
                     contents + "Info.plist",
                     contents + "_CodeSignature/CodeResources",
                 }
+                framework = contents + "Frameworks/Sparkle.framework/"
+                expected.update(n for n in bundle.namelist() if n.startswith(framework))
+                expected.add(framework + "Versions/B/Sparkle")
             else:
                 expected = {"LICENSE", name}
             if set(bundle.namelist()) != expected:
                 raise ValueError("Unexpected desktop archive contents")
             app = Path(folder) / "app"
-            bundle.extractall(app)
+            if sys.platform == "darwin":
+                subprocess.run(["ditto", "-x", "-k", archive, app], check=True)
+            else:
+                bundle.extractall(app)
             executable = app / name
         executable.chmod(0o700)
         if sys.platform == "darwin":

@@ -1,18 +1,18 @@
-**Обновили мини-панель OpenMail для Mac.** Пиксель приветствует вас взмахом крыла. Четыре счётчика показывают непрочитанные и важные письма, письма без ответа и поручения. Нажмите на голубя в панели, чтобы открыть чат.
+**OpenMail для Mac теперь устанавливается из DMG.** В меню OpenMail выберите «Проверить обновления…» или включите автоматическую проверку. Установка новой версии требует подтверждения. С alpha.8 перейдите вручную.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Мини-панель на Mac](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.8/docs/GUIDE.md#мини-панель-на-mac)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Мини-панель на Mac](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.9/docs/GUIDE.md#мини-панель-на-mac)
 
-![Светлая и тёмная мини-панели на демоящике](https://raw.githubusercontent.com/NESHTAT/openmail/v0.1.0-alpha.8/docs/menu-bar.png)
+![Светлая и тёмная мини-панели на демоящике](https://raw.githubusercontent.com/NESHTAT/openmail/v0.1.0-alpha.9/docs/menu-bar.png)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать для Mac](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.8/OpenMail-macOS-arm64.zip) |
-| Windows · x64 | [Скачать для Windows](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.8/OpenMail-Windows-x86_64.zip) |
-| Linux · x64 | [Скачать для Linux](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.8/OpenMail-Linux-x86_64.zip) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.9/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать для Windows](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.9/OpenMail-Windows-x86_64.zip) |
+| Linux · x64 | [Скачать для Linux](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.9/OpenMail-Linux-x86_64.zip) |
 
-Распакуйте ZIP. На Mac перенесите `OpenMail.app` в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск. На Windows и Linux запустите `OpenMail.exe` или `OpenMail` — интерфейс откроется в браузере. Войдите в локальный аккаунт или создайте новый и выберите **«Открыть демонстрацию»**.
+На Mac откройте DMG и перенесите `OpenMail.app` в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск. На Windows и Linux распакуйте ZIP и запустите `OpenMail.exe` или `OpenMail` — интерфейс откроется в браузере. Войдите в локальный аккаунт или создайте новый и выберите **«Открыть демонстрацию»**.
 
 ### Что попробовать
 
@@ -28,4 +28,4 @@
 
 **Ограничения.** Проверены демоданные и тестовый IMAP. Подключение реальных провайдеров требует дополнительной проверки. Клиент не отправляет письма. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple. Сборка для платформы не заменяет проверку запуска на ней.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.8) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.8/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.9) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.9/docs/QUALIFICATION.md)

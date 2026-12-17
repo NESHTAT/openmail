@@ -65,15 +65,15 @@ if args.released:
         if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?", args.tag):
             parser.error("Invalid release tag")
         platforms = [
-            ("macOS", "Apple Silicon", "macOS-arm64"),
-            ("Windows", "x64", "Windows-x86_64"),
-            ("Linux", "x64", "Linux-x86_64"),
+            ("macOS", "Apple Silicon", "macOS-arm64", "dmg"),
+            ("Windows", "x64", "Windows-x86_64", "zip"),
+            ("Linux", "x64", "Linux-x86_64", "zip"),
         ]
         links = (
             '<div class="downloads">'
             + "".join(
-                f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.zip"><b>{system}</b><span>{arch} · ZIP ↓</span></a>'
-                for system, arch, name in platforms
+                f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.{ext}"><b>{system}</b><span>{arch} · {ext.upper()} ↓</span></a>'
+                for system, arch, name, ext in platforms
             )
             + "</div>"
         )
