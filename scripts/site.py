@@ -72,7 +72,7 @@ if args.released:
         links = (
             '<div class="downloads">'
             + "".join(
-                f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.{ext}"><b>{system}</b><span>{arch} · {ext.upper()} ↓</span></a>'
+                f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.{ext}"><b>{system}</b><span>{arch} · {ext.upper()}</span></a>'
                 for system, arch, name, ext in platforms
             )
             + "</div>"
@@ -80,7 +80,7 @@ if args.released:
     html = html.replace(
         '<strong id="release">Приложение готовится к выпуску</strong>',
         links
-        + f'<a href="{url}/releases" target="_blank" rel="noopener noreferrer">Все версии и контрольные суммы ↗</a>',
+        + f'<a href="{url}/releases" target="_blank" rel="noopener noreferrer">Все версии и контрольные суммы</a>',
     )
     if f'href="{url}/releases"' not in html:
         raise ValueError("Missing release link")
