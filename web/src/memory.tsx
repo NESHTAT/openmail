@@ -157,7 +157,7 @@ export function Remember({
   );
 }
 
-function useEntries(account: string) {
+export function useEntries(account: string) {
   return useQuery<Entry[]>({
     queryKey: ["memory", account],
     queryFn: () => api("memory/" + account),

@@ -17,7 +17,7 @@ from .attachments import router as attachment_router
 from .auth import cipher, now, router, throttle, user
 from .connector import PROVIDERS, hosts, suggested_host
 from .db import accounts as a
-from .db import documents, engine, memory
+from .db import documents, engine, memory, projects
 from .db import messages as m
 from .followups import annotate
 from .intelligence import categories, converse, infer
@@ -208,6 +208,77 @@ def account(c, id, u):
     return row
 
 
+class Project(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    terms: list[str] = Field(min_length=1, max_length=20)
+
+    def values(self):
+        terms = list(dict.fromkeys(t.strip().lower() for t in self.terms))
+        if (
+            not self.name.strip()
+            or any(not 2 <= len(t) <= 120 for t in terms)
+            or "\0" in self.name + "".join(terms)
+        ):
+            raise HTTPException(422, "Укажите название и фразы от 2 до 120 символов")
+        return dict(name=self.name.strip(), terms=terms)
+
+
+def project_list(c, box):
+    rows = c.execute(
+        select(projects).where(projects.c.account == box).order_by(projects.c.name, projects.c.id)
+    )
+    return [dict(row) for row in rows.mappings()]
+
+
+@app.get("/api/projects/{box}")
+def list_projects(box: str, u=Depends(user)):
+    with engine.connect() as c:
+        account(c, box, u)
+        return project_list(c, box)
+
+
+@app.post("/api/projects/{box}")
+def add_project(box: str, b: Project, u=Depends(user)):
+    with engine.begin() as c:
+        if not c.scalar(select(a.c.id).where(a.c.id == box, a.c.owner == u.id).with_for_update()):
+            raise HTTPException(404)
+        if (
+            c.scalar(select(func.count()).select_from(projects).where(projects.c.account == box))
+            >= 50
+        ):
+            raise HTTPException(409, "В ящике уже 50 проектов")
+        uid = secrets.token_hex(16)
+        c.execute(projects.insert().values(id=uid, account=box, revision=1, **b.values()))
+        return uid
+
+
+@app.post("/api/projects/{box}/{uid}")
+def change_project(
+    box: str,
+    uid: str,
+    revision: int,
+    b: Project | None = None,
+    delete: bool = False,
+    u=Depends(user),
+):
+    if delete != (b is None):
+        raise HTTPException(422)
+    with engine.begin() as c:
+        account(c, box, u)
+        stmt = (
+            projects.delete()
+            if delete
+            else projects.update().values(revision=projects.c.revision + 1, **b.values())
+        )
+        result = c.execute(
+            stmt.where(
+                projects.c.id == uid, projects.c.account == box, projects.c.revision == revision
+            )
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "Проект изменён или удалён. Обновите список.")
+
+
 class Exchange(BaseModel):
     question: str = Field(max_length=2000)
     reply: str = Field(max_length=4000)
@@ -264,6 +335,7 @@ def export(u=Depends(user)):
         ).mappings()
         data = [dict(b) for b in boxes]
         for box in data:
+            box["projects"] = project_list(c, box["id"])
             rows = c.execute(select(m).join(a).where(a.c.owner == u.id, m.c.account == box["id"]))
             box["messages"] = [dict(r) for r in rows.mappings()]
             docs = c.execute(

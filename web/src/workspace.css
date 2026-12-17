@@ -743,6 +743,56 @@ body:has(.shell, .boot) {
 .assistant form {
   margin: 24px 0;
 }
+.projects form,
+.projects label,
+.project-results {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.projects label {
+  gap: 6px;
+  font-size: 14px;
+}
+.projects p {
+  line-height: 1.55;
+  margin: 14px 0;
+}
+.projects :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.project-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0;
+}
+.projects :is(p, button, small, strong) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.project-options button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--blue);
+  border-color: currentColor;
+}
+.projects .project-results > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  justify-items: start;
+  text-align: left;
+  padding: 14px;
+  margin: 0;
+  border: 1px solid var(--line);
+}
+.projects .project-results > button:hover {
+  border-color: var(--blue);
+}
+.project-results small {
+  color: var(--soft);
+}
 .briefing h3 {
   margin: 32px 0 12px;
 }

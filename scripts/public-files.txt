@@ -59,6 +59,7 @@ migrations/versions/8c46a921e712_archive_identity.py
 migrations/versions/91dc2b805f31_move_candidates.py
 migrations/versions/91dcb23151a2_user_models.py
 migrations/versions/b3058aff318d_inbox_cursor.py
+migrations/versions/ca487dc1341a_projects.py
 migrations/versions/df76ae9ed385_confirmed_memory.py
 pyproject.toml
 requirements.txt
@@ -97,6 +98,7 @@ tests/test_mail_oauth.py
 tests/test_memory.py
 tests/test_models.py
 tests/test_requests.py
+tests/test_projects.py
 tests/test_review.py
 tests/test_security.py
 tests/test_sessions.py
@@ -109,6 +111,7 @@ web/e2e/followups.spec.ts
 web/e2e/journey.spec.ts
 web/e2e/mail-oauth.spec.ts
 web/e2e/notifications.spec.ts
+web/e2e/projects.spec.ts
 web/e2e/site.spec.ts
 web/index.html
 web/package-lock.json
@@ -135,6 +138,7 @@ web/src/main.tsx
 web/src/memory.tsx
 web/src/model-settings.tsx
 web/src/notifications.tsx
+web/src/projects.tsx
 web/src/settings.css
 web/src/settings.tsx
 web/src/sidebar.css
