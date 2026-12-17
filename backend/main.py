@@ -219,6 +219,46 @@ def account(c, id, u):
     return row
 
 
+class Template(BaseModel, extra="forbid", str_strip_whitespace=True):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f]+$")
+    text: str = Field(min_length=1, max_length=1000, pattern=r"^[^\x00]+$")
+
+
+class Library(BaseModel, extra="forbid", str_strip_whitespace=True):
+    revision: int = Field(ge=0, lt=2**63 - 1)
+    signature: str = Field(max_length=1000, pattern=r"^[^\x00]*$")
+    templates: list[Template] = Field(max_length=20)
+
+
+@app.get("/api/replies/{box}")
+def replies(box: str, u=Depends(user)):
+    with engine.connect() as c:
+        row = account(c, box, u)
+        return dict(
+            revision=row.replies_revision, **(row.replies or dict(signature="", templates=[]))
+        )
+
+
+@app.post("/api/replies/{box}")
+def save_replies(box: str, b: Library, u=Depends(user)):
+    if len({t.name.casefold() for t in b.templates}) != len(b.templates):
+        raise HTTPException(422, "У шаблонов должны быть разные названия.")
+    data = b.model_dump(exclude={"revision"})
+    with engine.begin() as c:
+        account(c, box, u)
+        result = c.execute(
+            a.update()
+            .where(a.c.id == box, a.c.owner == u.id, a.c.replies_revision == b.revision)
+            .values(replies=data, replies_revision=b.revision + 1)
+        )
+        if not result.rowcount:
+            raise HTTPException(
+                409,
+                "Библиотека изменилась в другой вкладке. Скопируйте правки и откройте её заново.",
+            )
+        return dict(revision=b.revision + 1, **data)
+
+
 @app.get("/api/rules/{box}")
 def list_rules(box: str, u=Depends(user)):
     with engine.connect() as c:
@@ -420,7 +460,9 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
 def export(u=Depends(user)):
     with engine.connect() as c:
         boxes = c.execute(
-            select(a.c.id, a.c.host, a.c.login, a.c.days, a.c.rules).where(a.c.owner == u.id)
+            select(a.c.id, a.c.host, a.c.login, a.c.days, a.c.rules, a.c.replies).where(
+                a.c.owner == u.id
+            )
         ).mappings()
         data = [dict(b) for b in boxes]
         for box in data:

@@ -1,24 +1,22 @@
-**В OpenMail появились контакты и умный поиск.** Найдите переписку с коллегой, соберите общую сводку для нескольких адресов или отыщите счёт в письмах и уже прочитанных вложениях. Поиск работает локально без подключения модели.
+**В OpenMail появились шаблоны ответов, календарь и сортировка.** Сохраните подпись для каждого ящика, добавьте встречу из письма и проверьте правила на старых письмах перед применением.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Как искать](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.4/docs/GUIDE.md#умный-поиск)
-
-![Поиск счёта в демоящике](https://raw.githubusercontent.com/NESHTAT/openmail/v0.1.0-alpha.4/docs/search.png)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Как настроить шаблоны](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.5/docs/GUIDE.md#шаблоны-и-подпись)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS · Apple Silicon | [Скачать для Mac](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.4/OpenMail-macOS-arm64.zip) |
-| Windows · x64 | [Скачать для Windows](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.4/OpenMail-Windows-x86_64.zip) |
-| Linux · x64 | [Скачать для Linux](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.4/OpenMail-Linux-x86_64.zip) |
+| macOS · Apple Silicon | [Скачать для Mac](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.5/OpenMail-macOS-arm64.zip) |
+| Windows · x64 | [Скачать для Windows](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.5/OpenMail-Windows-x86_64.zip) |
+| Linux · x64 | [Скачать для Linux](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.5/OpenMail-Linux-x86_64.zip) |
 
 Распакуйте ZIP и запустите `OpenMail` или `OpenMail.exe`. В браузере создайте локальный аккаунт и выберите **«Открыть демонстрацию»**. Для демонстрации ключи и доступ к почте не нужны.
 
 ### Что попробовать
 
-- Спросите Пикселя: «Найди счета за последний месяц». Откройте письмо «Счёт за печать».
-- В «Умном поиске» задайте период, отправителя, проект или сумму. Сверяйте суммы с источником: поиск находит упоминания, а не подтверждение оплаты.
-- В «Контактах» выберите Анну Мирову, затем «Добавить к просмотру» и Илью Левина. Откройте общую сводку Пикселя.
+- В письме о макетах выберите «Шаблоны и подпись» → «Поблагодарить». Смените стиль, проверьте обращение и вставьте ответ в черновик.
+- Нажмите «В календарь», укажите дату встречи и скачайте активные события за месяц в формате ICS.
+- В «Сортировке» добавьте правило «Тема содержит Орбита» и нажмите «Проверить». Правила меняют категории только в OpenMail.
 
 ### Перед установкой
 
@@ -28,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовый IMAP. Подключение реальных провайдеров требует дополнительной проверки. Клиент не отправляет письма. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple. Сборка для платформы не заменяет проверку запуска на ней.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.4) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.4/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.5) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.5/docs/QUALIFICATION.md)

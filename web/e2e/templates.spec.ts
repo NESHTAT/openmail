@@ -1,0 +1,93 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+
+test("Быстрые ответы: персонализация, подпись и сохранность черновика", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    const box = await (await post("accounts", { demo: true })).json();
+    const click = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    const draft = page.getByLabel("Черновик", { exact: true });
+    await page.goto(origin + "/app");
+    await click("Шаблоны и подпись");
+    await page.getByLabel("Стиль ответа").selectOption("Дружелюбный");
+    await expect(page.locator(".reply-preview")).toContainText("Привет, Анна!");
+    await click("Подпись ящика");
+    await page.getByLabel("Подпись ящика").fill("С уважением, команда");
+    await click("Сохранить подпись");
+    await click("Новый шаблон");
+    await page.getByLabel("Название шаблона").fill("Принято");
+    await page.getByLabel("Текст шаблона").fill("{имя}, спасибо! Тема: {тема}");
+    await click("Сохранить шаблон");
+    await expect(page.locator(".reply-preview")).toContainText(
+      "Анна, спасибо! Тема: Макеты",
+    );
+    await expect(draft).toHaveValue("");
+    await click("Вставить в черновик");
+    const first = await draft.inputValue();
+    await page
+      .getByLabel("Шаблон ответа")
+      .selectOption({ label: "Поблагодарить" });
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await click("Заменить черновик");
+    await expect(draft).toHaveValue(first);
+    const saved = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/message/") &&
+        r.request().postData()?.includes("Спасибо за письмо") === true &&
+        r.ok(),
+    );
+    await click("Добавить в конец");
+    await saved;
+    await page.reload();
+    await expect(draft).toHaveValue(
+      /^Анна, спасибо![\s\S]*Спасибо за письмо[\s\S]*С уважением, команда$/,
+    );
+    expect((await draft.inputValue()).match(/С уважением/g)).toHaveLength(1);
+    await click("Шаблоны и подпись");
+    await page.getByLabel("Шаблон ответа").selectOption({ label: "Принято" });
+    await click("Изменить шаблон");
+    expect(
+      (
+        await post("replies/" + box, {
+          revision: 2,
+          templates: [],
+          signature: "Другая подпись",
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await click("Сохранить шаблон");
+    await expect(page.locator(".reply-library")).toContainText(
+      "другой вкладке",
+    );
+    await expect(page.getByLabel("Текст шаблона")).toHaveValue(
+      "{имя}, спасибо! Тема: {тема}",
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    expect(
+      await page
+        .locator(".reply-library")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
