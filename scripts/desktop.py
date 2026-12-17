@@ -69,7 +69,7 @@ def main():
         while not server.started:
             time.sleep(0.05)
         url = f"http://localhost:{port}/"
-        print(f"OpenMail: {url} · Для остановки нажмите Ctrl+C", flush=True)
+        print(f"OpenMail: {url} | Ctrl+C to stop", flush=True)
         if not os.getenv("OPENMAIL_NO_BROWSER"):
             webbrowser.open(url)
         run(heartbeat=False)

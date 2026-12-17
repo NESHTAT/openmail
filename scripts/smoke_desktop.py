@@ -14,19 +14,20 @@ import httpx
 def main():
     (archive,) = Path("dist").glob("OpenMail-*.zip")
     with tempfile.TemporaryDirectory() as folder:
-        profile = Path(folder)
+        profile = Path(folder) / "profile"
+        profile.mkdir()
         name = "OpenMail.exe" if os.name == "nt" else "OpenMail"
         with ZipFile(archive) as bundle:
             if sorted(bundle.namelist()) != ["LICENSE", name]:
                 raise ValueError("Unexpected desktop archive contents")
-            executable = Path(bundle.extract(name, profile))
+            executable = Path(bundle.extract(name, Path(folder) / "app"))
         executable.chmod(0o700)
         env = os.environ.copy()
         for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"):
-            env[key] = folder
+            env[key] = str(profile)
         env.update(OPENMAIL_NO_BROWSER="1", OPENMAIL_PORT="18188", IMAP_HOSTS="")
         proc = subprocess.Popen(
-            [str(executable)], cwd=profile, env=env, start_new_session=os.name != "nt"
+            [str(executable)], cwd=executable.parent, env=env, start_new_session=os.name != "nt"
         )
         try:
             with httpx.Client(base_url="http://127.0.0.1:18188", trust_env=False) as client:
@@ -50,6 +51,17 @@ def main():
                 else:
                     os.killpg(proc.pid, signal.SIGINT)
                 proc.wait(timeout=20)
+            if os.name == "nt":
+                # Windows can keep the image mapped briefly after taskkill exits.
+                deadline = time.monotonic() + 15
+                while True:
+                    try:
+                        executable.unlink()
+                        break
+                    except PermissionError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.25)
 
 
 if __name__ == "__main__":
