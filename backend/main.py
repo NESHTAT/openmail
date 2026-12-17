@@ -1,5 +1,6 @@
 import os
 import secrets
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -27,6 +28,7 @@ from .memory import entries
 from .memory import router as memory_router
 from .models import active, credential
 from .models import router as models_router
+from .search import Filters, parse, search
 from .worker import record
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -293,6 +295,7 @@ class ChatModel(BaseModel):
 
 
 class Question(BaseModel):
+    filters: Filters | None = None
     contacts: list[str] | None = Field(default=None, min_length=1, max_length=20)
     project: str | None = Field(default=None, max_length=64)
     timezone_minutes: int = Field(default=0, ge=-720, le=840)
@@ -322,6 +325,12 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
             return project_report(c, u.id, id, project, b.offset, b.timezone_minutes) | {
                 "localReport": True
             }
+        if b.filters is not None:
+            return search(c, u.id, id, b.filters, b.offset, b.timezone_minutes)
+        today = datetime.now(timezone(timedelta(minutes=b.timezone_minutes))).date()
+        if parsed := parse(b.question, today):
+            filters, name = parsed
+            return search(c, u.id, id, filters, b.offset, b.timezone_minutes, name)
         if not b.ai:
             return chat(
                 c, u.id, id, b.question, b.current, b.previous, b.offset, b.timezone_minutes

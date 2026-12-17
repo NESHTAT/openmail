@@ -9,6 +9,7 @@ from .db import accounts, documents, memory, projects
 from .db import messages as m
 from .followups import inferred_cards, report, scan, sent_hint
 from .memory import entries
+from .search import AMOUNT, project_matches
 
 
 def weekly_review(db, owner, account, offset):
@@ -151,10 +152,6 @@ def monthly_review(db, owner, account, question, offset, minutes):
     return review_result(db, owner, account, rows, notes, now, offset, heading, scope)
 
 
-AMOUNT = re.compile(
-    r"(?<!\w)\d{1,12}(?:[ \u00a0\u202f]\d{3}){0,3}(?:[.,]\d{1,2})?\s{0,3}(?:₽|€|\$|руб(?:лей|ля|ль)?\b|RUB\b|USD\b|EUR\b)",
-    re.I,
-)
 DOCUMENT = re.compile(
     r"\b(?:сч[её]т(?:а|у|ом|ов)?|договор(?:а|у|ом|ов)?|инвойс|invoice|contract)\b", re.I
 )
@@ -162,13 +159,7 @@ DOCUMENT = re.compile(
 
 def project_report(db, owner, account, project, offset, minutes):
     rows, notes = scan(db, owner, account, search_body=True)
-    selected = []
-    for row in rows:
-        text = "\n".join(
-            [row["subject"], row["sender"], row["recipients"], *row["files"], row["body"]]
-        ).lower()
-        if any(term in text for term in project.terms):
-            selected.append(row)
+    selected = [row for row in rows if project_matches(row, project.terms)]
     now = datetime.now(timezone(timedelta(minutes=minutes)))
     return review_result(
         db,
@@ -422,6 +413,8 @@ def mailbox_report(db, owner, account, question, offset, timezone_minutes):
             else "В этом ящике нет проекта с таким названием. Создайте его в разделе «Проекты».",
             sources=[],
         )
+    if "поставщик" in q and re.search(r"не ответил|без ответа|жду ответа", q):
+        return report(db, owner, account, "waiting", offset, suppliers=True)
     if "без ответа" in q and not re.search(r"исходящ|отправлен|входящ|кому|кто", q):
         return report(db, owner, account, "both", offset, timezone_minutes)
     if "без ответа" in q and "входящ" in q:

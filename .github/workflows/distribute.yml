@@ -74,9 +74,9 @@ jobs:
             test -s "OpenMail-$name.zip"
             test -s "OpenMail-$name.zip.sha256"
           done
-          gh release create v0.1.0-alpha.3 ./*.zip ./*.zip.sha256 \
+          gh release create v0.1.0-alpha.4 ./*.zip ./*.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "OpenMail v0.1.0-alpha.3 — проекты, сводки Пикселя и напоминания" \
+            --title "OpenMail v0.1.0-alpha.4 — контакты и умный поиск" \
             --notes-file docs/RELEASE.md
         env:
           GH_TOKEN: ${{ github.token }}

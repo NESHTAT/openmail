@@ -6,6 +6,7 @@ import { Sidebar, sectionLabel } from "./sidebar";
 import { Settings } from "./settings";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
+import { SmartSearch } from "./search";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -894,7 +895,7 @@ function Skeleton({ rows = 6 }: { rows?: number }) {
     </div>
   );
 }
-const tools = ["Сегодня", "Память", "Проекты", "Контакты"];
+const tools = ["Сегодня", "Память", "Проекты", "Контакты", "Умный поиск"];
 const syncing = (a: Account) =>
   ["Загрузка", "Синхронизация", "В очереди"].includes(a.state);
 function Workspace({
@@ -1558,6 +1559,21 @@ function Workspace({
                     </>
                   )}
                 </section>
+              </div>
+            )}
+            {tool === "Умный поиск" && (
+              <div className="tool">
+                <SmartSearch
+                  account={a.id}
+                  review={(filters) => {
+                    setDictation(false);
+                    requestReview({
+                      question: "Поиск по выбранным фильтрам",
+                      scope: { filters },
+                    });
+                    setChat(true);
+                  }}
+                />
               </div>
             )}
             {tool === "Контакты" && (

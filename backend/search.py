@@ -1,0 +1,305 @@
+"""Local, source-level search of a single mailbox."""
+
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from .db import accounts, documents, projects
+from .db import messages as m
+
+KINDS = {
+    "invoice": re.compile(
+        r"(?<![^\W_])(?:сч[её]т(?:а|у|ом|ов|ы)?|инвойс\w*|invoice)(?![^\W_])", re.I
+    ),
+    "contract": re.compile(
+        r"(?<![^\W_])(?:договор(?:а|у|ом|ов|ы|е)?|контракт(?:а|у|ом|ов|ы)?|contract)(?![^\W_])",
+        re.I,
+    ),
+}
+NUMBER = r"\d{1,12}(?:[ \u00a0\u202f]\d{3}){0,3}(?:[.,]\d{1,2})?"
+UNIT = r"₽|€|\$|руб(?:лей|ля|ль)?\b|RUB\b|USD\b|EUR\b|евро\b|доллар(?:ов|а)?\b"
+AMOUNT = re.compile(rf"(?<![\w.,−-])({NUMBER})[ \u00a0\u202f]{{0,3}}({UNIT})", re.I)
+MONTHS = "январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь".split()
+
+
+class Filters(BaseModel, extra="forbid"):
+    text: str = Field("", max_length=200)
+    sender: str = Field("", max_length=200)
+    kind: Literal["all", "invoice", "contract", "file", "mail"] = "all"
+    start: date | None = None
+    end: date | None = None
+    project: str | None = Field(None, max_length=64)
+    amount: Decimal | None = Field(None, ge=0, max_digits=18, decimal_places=2)
+    comparison: Literal["gt", "gte", "lt", "eq"] = "gte"
+    currency: Literal["RUB", "USD", "EUR"] = "RUB"
+    latest: bool = False
+
+
+def money(number):
+    return Decimal("".join(number.split()).replace(",", "."))
+
+
+def currency(unit):
+    if unit.lower().startswith(("usd", "$", "доллар")):
+        return "USD"
+    if unit.lower() in ("€", "eur", "евро"):
+        return "EUR"
+    return "RUB"
+
+
+def project_matches(row, terms):
+    text = "\n".join(
+        [row["subject"], row["sender"], row["recipients"], *row["files"], row["body"]]
+    ).lower()
+    return any(term in text for term in terms)
+
+
+def period(q, today):
+    if "прошл" in q and "недел" in q:
+        monday = today - timedelta(days=today.weekday())
+        return monday - timedelta(days=7), monday - timedelta(days=1)
+    if "недел" in q or "7 дней" in q:
+        return today - timedelta(days=6), today
+    if "прошлый месяц" in q:
+        end = today.replace(day=1) - timedelta(days=1)
+        return end.replace(day=1), end
+    if "этот месяц" in q:
+        return today.replace(day=1), today
+    if "месяц" in q or "30 дней" in q:
+        return today - timedelta(days=29), today
+    if "вчера" in q:
+        return (today - timedelta(days=1),) * 2
+    if "сегодня" in q:
+        return today, today
+    match = re.search(r"\bза (" + "|".join(MONTHS) + r")\b(?: (19\d\d|20\d\d))?", q)
+    if match:
+        month = MONTHS.index(match[1]) + 1
+        start = date(int(match[2]) if match[2] else today.year - int(month > today.month), month, 1)
+        return start, (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    return None, None
+
+
+def parse(question, today):
+    q = question.casefold().strip().rstrip(".?!")
+    if not re.match(r"^(?:пиксель,? )?(?:найди|покажи|отыщи|поищи)\b", q):
+        return None
+    project = re.search(r'\bпроект[уае]?\s*[«"„]([^»"“]+)[»"“]', q)
+    if project:
+        q = q[: project.start()] + q[project.end() :]
+    plain = re.sub(r'[«"„][^»"“]+[»"“]', " ", q)
+    kind = next((key for key, pattern in KINDS.items() if pattern.search(plain)), None)
+    if not kind:
+        if re.search(r"\bдокумент(?:ы|ов)?\b", q):
+            kind = "file"
+        elif re.search(r"\b(?:письма|письмо|писем)\b", plain):
+            kind = "mail"
+        else:
+            return None
+    start, end = period(plain, today)
+    filters = Filters(
+        kind=kind,
+        start=start,
+        end=end,
+        latest=bool(re.search(r"\bпоследн(?:ий|юю|ее)\b(?! месяц)", plain)),
+    )
+    sender = re.search(
+        r'\bот\s+(?:[«"„]([^»"“]+)[»"“]|(.+?)(?= (?:за |с |по |на |больше|меньше|дороже|сегодня|вчера|от )|$))',
+        q,
+    )
+    if sender and not re.match(r"\d", sender[1] or sender[2]):
+        filters.sender = (sender[1] or sender[2]).strip()
+        q = q[: sender.start()] + q[sender.end() :]
+    term = re.search(r'[«"„]([^»"“]+)[»"“]', q)
+    if term:
+        filters.text = term[1]
+        q = q[: term.start()] + q[term.end() :]
+    elif kind == "mail" and not (filters.sender or filters.start or project or filters.latest):
+        return None
+    amount = re.search(
+        rf"\b(больше|выше|дороже|свыше|меньше|дешевле|от|на сумму|не менее)\s+({NUMBER})\s*({UNIT})?(?!\w)",
+        q,
+        re.I,
+    )
+    if amount:
+        filters.amount = money(amount[2])
+        filters.currency = currency(amount[3] or "RUB")
+        filters.comparison = {
+            "от": "gte",
+            "не менее": "gte",
+            "на сумму": "eq",
+            "меньше": "lt",
+            "дешевле": "lt",
+        }.get(amount[1], "gt")
+    return filters, project[1].strip() if project else None
+
+
+def excerpt(text, filters):
+    pos = 0
+    if filters.kind in KINDS:
+        marker = KINDS[filters.kind].search(text)
+        if not marker:
+            return None
+        pos = marker.start()
+    if filters.text:
+        pos = text.casefold().find(filters.text.casefold())
+        if pos < 0:
+            return None
+    if filters.amount is not None:
+        for match in AMOUNT.finditer(text):
+            if currency(match[2]) != filters.currency:
+                continue
+            n = money(match[1])
+            target = filters.amount
+            if {"gt": n > target, "gte": n >= target, "lt": n < target, "eq": n == target}[
+                filters.comparison
+            ]:
+                pos = match.start()
+                break
+        else:
+            return None
+    return text[max(0, pos - 60) : pos + 130].strip()
+
+
+def search(db, owner, account, filters, offset, minutes, project_name=None):
+    tz = timezone(timedelta(minutes=minutes))
+
+    def empty(reason):
+        return dict(reply=reason, sources=[], total=0, localReport=True)
+
+    terms = None
+    labels = [
+        {
+            "all": "Письма и вложения",
+            "file": "Вложения",
+            "mail": "Письма",
+            "invoice": "Счета",
+            "contract": "Договоры",
+        }[filters.kind]
+    ]
+    if filters.project is not None or project_name is not None:
+        options = db.execute(
+            select(projects)
+            .join(accounts)
+            .where(accounts.c.owner == owner, projects.c.account == account)
+        )
+        found = [
+            p
+            for p in options
+            if (
+                p.id == filters.project
+                if project_name is None
+                else p.name.casefold() == project_name
+            )
+        ]
+        if len(found) != 1:
+            return empty("Уточните проект в разделе «Умный поиск».")
+        terms = found[0].terms
+        labels.append("проект «" + found[0].name + "»")
+    if filters.start and filters.end and filters.start > filters.end:
+        return empty("Начальная дата позже конечной.")
+    stmt = (
+        select(
+            m.c.id,
+            m.c.folder,
+            m.c.subject,
+            m.c.sender,
+            m.c.recipients,
+            m.c.received,
+            m.c.body,
+            m.c.files,
+        )
+        .join(accounts)
+        .where(
+            accounts.c.owner == owner,
+            m.c.account == account,
+            m.c.folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+        )
+    )
+    if filters.start:
+        stmt = stmt.where(m.c.received >= datetime.combine(filters.start, time.min, tz).timestamp())
+        labels.append(f"с {filters.start:%d.%m.%Y}")
+    if filters.end:
+        stmt = stmt.where(
+            m.c.received < datetime.combine(filters.end, time.min, tz).timestamp() + 86400
+        )
+        labels.append(f"по {filters.end:%d.%m.%Y}")
+    if filters.sender:
+        labels.append("от " + filters.sender)
+    if filters.text:
+        labels.append("«" + filters.text + "»")
+    if filters.amount is not None:
+        sign = {"gte": "≥", "gt": ">", "lt": "<", "eq": "="}[filters.comparison]
+        labels.append(f"{sign} {filters.amount} {filters.currency}")
+    hits = []
+    total = 0
+    rows = db.execute(
+        stmt.order_by(m.c.received.desc(), m.c.id).execution_options(yield_per=25)
+    ).mappings()
+    for batch in rows.partitions(25):
+        selected = [
+            r
+            for r in batch
+            if filters.sender.casefold() in r["sender"].casefold()
+            and (not terms or project_matches(r, terms))
+        ]
+        ids = [r["id"] for r in selected if r["files"]]
+        texts = {}
+        if (
+            ids
+            and filters.kind != "mail"
+            and (filters.text or filters.amount is not None or filters.kind in KINDS)
+        ):
+            docs = select(documents.c.message, documents.c.part, documents.c.text).where(
+                documents.c.message.in_(ids)
+            )
+            texts = {
+                (d.message, d.part): d.text
+                for d in db.execute(docs.execution_options(yield_per=10))
+            }
+        for r in selected:
+            sources = []
+            if filters.kind != "file":
+                sources.append((None, r["subject"], r["body"]))
+            if filters.kind != "mail":
+                sources.extend(
+                    (i, name, texts.get((r["id"], i), "")) for i, name in enumerate(r["files"])
+                )
+            for part, title, body in sources:
+                snippet = excerpt(title + "\n" + body, filters)
+                if snippet is None:
+                    continue
+                if offset <= total < offset + 10:
+                    day = (
+                        datetime.fromtimestamp(r["received"], tz).strftime("%d.%m.%Y")
+                        if r["received"]
+                        else "Без даты"
+                    )
+                    peer = "Кому: " + r["recipients"] if r["folder"] == "SENT" else r["sender"]
+                    hits.append(
+                        dict(
+                            id=r["id"],
+                            subject=title,
+                            part=part,
+                            label=f"{day} · {peer}",
+                            text=snippet,
+                        )
+                    )
+                total += 1
+                if filters.latest:
+                    break
+            if filters.latest and total:
+                break
+        if filters.latest and total:
+            break
+    if filters.latest:
+        labels.append("последнее совпадение по дате письма")
+    reply = " · ".join(labels) + f"\nНайдено: {total}."
+    if filters.kind != "mail":
+        reply += " Поиск внутри файлов — только по уже прочитанным вложениям."
+    if filters.amount is not None:
+        reply += " Сверьте сумму с источником: она может относиться к другой позиции."
+    return dict(reply=reply, sources=hits, total=total, localReport=True)

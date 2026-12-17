@@ -179,7 +179,7 @@ def sent_hint(db, owner, account):
     return ""
 
 
-def report(db, owner, account, mode, offset, minutes=0):
+def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False):
     rows, notes = scan(db, owner, account)
     now = datetime.now(timezone(timedelta(minutes=minutes)))
     day = now.date().isoformat()
@@ -189,10 +189,25 @@ def report(db, owner, account, mode, offset, minutes=0):
     sent = [r for r in today if r["folder"] == "SENT"]
     needs = [r for r in rows if r["folder"] == "INBOX" and r["analysis"]["reply"]]
     waiting = [r for r in rows if r["analysis"].get("waiting")]
+    if suppliers:
+        waiting = [
+            r
+            for r in waiting
+            if re.search(
+                r"\b(?:поставщик|поставк|поставок|отгрузк|закупк)\w*",
+                "\n".join([r["subject"], r["recipients"], r["body"]]),
+                re.I,
+            )
+        ]
     possible = inferred_cards(rows)
     active = [n for n in notes if n.kind == "mine" and n.state == "active"]
     deadlines = [n for n in active if n.due and n.due <= day]
     hint = sent_hint(db, owner, account)
+    if suppliers:
+        hint = (
+            "\nОтбор по словам о поставщиках, поставках, отгрузках и закупках в отправленных письмах."
+            + hint
+        )
     cards = []
     if mode == "daily":
         reply = (
