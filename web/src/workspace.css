@@ -771,6 +771,36 @@ body:has(.shell, .boot) {
   flex: none;
   width: auto;
 }
+.sort-rule {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+}
+.sort-rule legend {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 6px;
+}
+.rule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 12px;
+}
+.rule-fields select {
+  min-width: 0;
+  max-width: 100%;
+}
+.sort-rule .project-options {
+  margin-bottom: 0;
+}
+.rule-samples {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 14px;
+}
 .projects p {
   line-height: 1.55;
   margin: 14px 0;
