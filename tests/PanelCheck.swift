@@ -65,8 +65,57 @@ func checkPanel(_ app: OpenMail) async {
     guard app.panel.isShown, app.panel.contentSize.height > 200 else {
       throw CheckError.page("panel")
     }
+    let compact = app.panel.contentSize
+    for frame in ["rest", "wave", "blink"] {
+      guard NSImage(named: "pixel-" + frame) != nil else { throw CheckError.page("sprite") }
+    }
+    UserDefaults.standard.set(true, forKey: "showSubjects")
+    app.refreshPanel()
+    for _ in 0..<50 {
+      if app.panel.contentSize.height > compact.height + 70 { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    guard let view = app.panel.contentViewController?.view, app.panel.isShown,
+      app.panel.contentSize.height > compact.height + 70,
+      app.panel.contentSize.width == compact.width
+    else { throw CheckError.page("recent mail") }
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let icon = NSRect(
+        x: 16, y: view.isFlipped ? 16 : view.bounds.height - 72, width: 56, height: 56)
+      var frames = Set<Data>()
+      for _ in 0..<18 {
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: icon) else {
+          throw CheckError.page("icon")
+        }
+        view.cacheDisplay(in: icon, to: bitmap)
+        if let png = bitmap.representation(using: .png, properties: [:]) { frames.insert(png) }
+        try await Task.sleep(for: .milliseconds(55))
+      }
+      guard frames.count >= 2 else { throw CheckError.page("static icon") }
+      log("Pixel changed pose")
+    }
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+      view.appearance = NSAppearance(named: appearance)
+      try await Task.sleep(for: .milliseconds(250))
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+        throw CheckError.page("render")
+      }
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      if let folder = ProcessInfo.processInfo.environment["OPENMAIL_PANEL_SHOTS"] {
+        let target = URL(fileURLWithPath: folder).appendingPathComponent("panel-\(name).png")
+        try bitmap.representation(using: .png, properties: [:])?.write(to: target)
+      }
+    }
+    UserDefaults.standard.set(false, forKey: "showSubjects")
     app.select("Сегодня")
     try await expectPage("document.querySelector('.briefing')")
+    for _ in 0..<20 {
+      if app.panel.contentViewController == nil { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    guard !app.panel.isShown && app.panel.contentViewController == nil else {
+      throw CheckError.page("panel cleanup")
+    }
     app.select("compose")
     try await expectPage("document.querySelector('dialog.composer[open]')")
     guard app.window.isVisible else { throw CheckError.page("reopen") }

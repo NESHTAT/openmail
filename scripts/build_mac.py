@@ -36,6 +36,11 @@ def build_mac(root: Path, engine: Path):
             (contents / name).mkdir(parents=True)
         shutil.copy2(engine, contents / "Helpers/OpenMailEngine")
         icon(root, contents / "Resources", folder)
+        for frame in ("rest", "wave", "blink"):
+            with Image.open(root / f"desktop/mac/pixel-{frame}.png") as sprite:
+                sprite.resize((88, 88), Image.Resampling.NEAREST).save(
+                    contents / f"Resources/pixel-{frame}.png"
+                )
         info = dict(
             CFBundleName="OpenMail",
             CFBundleIdentifier="ru.neshtat.openmail",
