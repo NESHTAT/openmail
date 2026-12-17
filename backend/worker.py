@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError
 from .auth import now
 from .connector import AuthorizationExpired, FolderUnavailable
 from .db import accounts as a
-from .db import engine, memory
+from .db import engine, events, memory
 from .db import messages as m
 from .intelligence import analyze
 from .mail_oauth import mailbox
@@ -262,6 +262,7 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
                     (m.c.task.is_(None)) | (m.c.task == "предложено"),
                     m.c.category.is_(None),
                     ~select(memory.c.id).where(memory.c.message == r.id).exists(),
+                    ~select(events.c.id).where(events.c.message == r.id).exists(),
                 )
             )
         elif old != epoch or uid not in flags:

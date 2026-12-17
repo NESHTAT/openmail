@@ -16,9 +16,11 @@ from .agent import chat, contact_report, mailbox_report, project_name, project_r
 from .attachments import DEMO_NAME, DEMO_SCAN
 from .attachments import router as attachment_router
 from .auth import cipher, now, router, throttle, user
+from .calendar import calendar_rows
+from .calendar import router as calendar_router
 from .connector import PROVIDERS, hosts, suggested_host
 from .db import accounts as a
-from .db import documents, engine, memory, projects
+from .db import documents, engine, events, memory, projects
 from .db import messages as m
 from .followups import annotate
 from .intelligence import categories, converse, infer
@@ -36,6 +38,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
 app.include_router(attachment_router)
 app.include_router(memory_router)
+app.include_router(calendar_router)
 app.include_router(models_router)
 app.include_router(oauth_router)
 app.add_middleware(
@@ -100,6 +103,11 @@ def me(u=Depends(user)):
                 .where(m.c.account == a.c.id, memory.c.state == "active")
                 .scalar_subquery()
                 .label("next_due"),
+                select(func.min(events.c.day))
+                .select_from(events.join(m))
+                .where(m.c.account == a.c.id, events.c.state == "active")
+                .scalar_subquery()
+                .label("next_event"),
                 select(func.count())
                 .select_from(m)
                 .where(m.c.account == a.c.id, m.c.folder == "INBOX", m.c.unread == 1)
@@ -417,6 +425,7 @@ def export(u=Depends(user)):
         data = [dict(b) for b in boxes]
         for box in data:
             box["projects"] = project_list(c, box["id"])
+            box["events"] = [dict(r) for r in c.execute(calendar_rows(u.id, box["id"])).mappings()]
             rows = c.execute(select(m).join(a).where(a.c.owner == u.id, m.c.account == box["id"]))
             box["messages"] = [dict(r) for r in rows.mappings()]
             docs = c.execute(

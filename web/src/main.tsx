@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { api, client, fields, useAction } from "./client";
 import { Memory, Remember, Deadlines } from "./memory";
+import { AddEvent, Calendar, TodayEvents } from "./calendar";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
 import { Settings } from "./settings";
@@ -52,6 +53,7 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  next_event?: string | null;
   next_due?: string | null;
   arrival?: number | null;
   folders?: Record<string, string>;
@@ -711,6 +713,7 @@ function Reader({
           </section>
         )}
         <Remember message={m.id} source={m.body} />
+        <AddEvent message={m.id} subject={m.subject} body={m.body} />
         {!!m.files.length && (
           <Attachments m={m} target={target} onForget={onForget} />
         )}
@@ -910,6 +913,7 @@ function Skeleton({ rows = 6 }: { rows?: number }) {
 }
 const tools = [
   "Сегодня",
+  "Календарь",
   "Память",
   "Проекты",
   "Контакты",
@@ -1521,6 +1525,7 @@ function Workspace({
                     </div>
                   )}
                   <Deadlines account={a.id} open={showSource} />
+                  <TodayEvents account={a.id} open={showSource} />
                   {list.some(filters.Обещания) && (
                     <>
                       <h3>Возможные обещания</h3>
@@ -1577,6 +1582,11 @@ function Workspace({
                     </>
                   )}
                 </section>
+              </div>
+            )}
+            {tool === "Календарь" && (
+              <div className="tool">
+                <Calendar account={a.id} open={showSource} />
               </div>
             )}
             {tool === "Сортировка" && (

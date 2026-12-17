@@ -743,6 +743,79 @@ body:has(.shell, .boot) {
 .assistant form {
   margin: 24px 0;
 }
+.event-editor,
+.event-editor label,
+.event-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.event-editor :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.event-editor label {
+  font-size: 14px;
+  gap: 4px;
+}
+.calendar .project-options {
+  align-items: center;
+}
+.calendar a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--blue);
+}
+.event-card {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+}
+.event-card > button {
+  justify-self: start;
+  max-width: 100%;
+  text-align: left;
+  color: var(--blue);
+}
+.event-card .project-options {
+  margin: 0;
+}
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+.month-grid small {
+  padding: 6px 0;
+}
+.month-grid button {
+  padding: 5px 0;
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 54px;
+  gap: 1px;
+  background: var(--bg);
+}
+.month-grid button[aria-current="date"] {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+.month-grid b {
+  font-size: 11px;
+  color: var(--blue);
+}
+.calendar .month-grid button[aria-pressed="true"] {
+  background: var(--blue);
+  color: var(--panel);
+}
+.month-grid button[aria-pressed="true"] b {
+  color: inherit;
+}
 .projects form,
 .projects label,
 .project-results {
@@ -879,7 +952,7 @@ body:has(.shell, .boot) {
 .assistant input {
   flex: 1;
 }
-.assistant > div > button:not(.primary) {
+.assistant > div:not(.month-grid) > button:not(.primary) {
   background: var(--bg);
   margin: 3px;
 }
