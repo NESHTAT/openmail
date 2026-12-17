@@ -181,6 +181,35 @@ def test_sync_over_tls(stand, register):
     assert c.get("/api/me").json()["accounts"][0]["state"] == "Готово"
 
 
+def test_arrivals_ignore_import_flags_and_uid_reset(stand, register):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+
+    def sync():
+        with engine.begin() as db:
+            db.execute(accounts.update().values(due=0))
+        assert worker.tick()
+        account = c.get("/api/me").json()["accounts"][0]
+        assert account["id"] == box
+        return account["arrival"]
+
+    stand["ids"] = list(range(1, 28))
+    assert sync() == sync() == 0
+    stand.update(flags=b"\\Seen", ids=[27, 28])
+    assert sync() == 0
+    stand["flags"] = b""
+    assert sync() == 0
+    stand["ids"] = [29, 30]
+    assert sync() == sync() == 1
+    stand.update(epoch=11, ids=[100])
+    assert sync() == 1
+    stand["ids"] = list(range(100, 128))
+    assert sync() == 1
+    assert sync() == 2
+
+
 def test_folder_isolation(stand, register):
     c = register[0]()
     other = register[0]("other@example.org")
@@ -327,6 +356,7 @@ def test_bulk_archive(stand, register, duplicate):
         for _ in range(3):
             back = sync()
         assert back[227]["draft"] == "updated"
+        assert c.get("/api/me").json()["accounts"][0]["arrival"] == 0
         assert all(back[i + 200]["id"] == before[i]["id"] for i in ids)
 
 
