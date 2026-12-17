@@ -26,6 +26,7 @@ def main():
                     name,
                     contents + "MacOS/OpenMail",
                     contents + "Resources/OpenMail.icns",
+                    contents + "Resources/launch.html",
                     contents + "Resources/Sparkle-LICENSE",
                     contents + "Resources/pixel-rest.png",
                     contents + "Resources/pixel-wave.png",
@@ -44,6 +45,7 @@ def main():
                     launcher,
                     name,
                     "OpenMail/resources/app/main.cjs",
+                    "OpenMail/resources/app/launch.html",
                     "OpenMail/LICENSE",
                     "OpenMail/LICENSES.chromium.html",
                 }.issubset(expected):

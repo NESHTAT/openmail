@@ -110,10 +110,22 @@ async function openWindow() {
       },
     ]),
   );
+  await window.loadFile(path.join(__dirname, "launch.html"));
+  window.show();
+  if (
+    check &&
+    !(await contents.executeJavaScript(
+      `document.querySelector("#launch img")?.naturalWidth > 0`,
+    ))
+  )
+    throw new Error("Missing launch screen");
+}
+
+async function loadMail() {
+  const contents = window.webContents;
   await window.loadURL(origin + "/", {
     userAgent: contents.getUserAgent() + " OpenMailDesktop/1",
   });
-  window.show();
   if (check) {
     const ok = await contents.executeJavaScript(`(async () => {
       for (let i=0; i<100; i++) {
@@ -147,7 +159,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => stop(0));
   app
     .whenReady()
-    .then(() => {
+    .then(async () => {
+      const splash = openWindow();
       const name =
         process.platform === "win32" ? "OpenMailEngine.exe" : "OpenMailEngine";
       engine = spawn(path.join(process.resourcesPath, name), ["--managed"], {
@@ -166,13 +179,14 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
       readline.createInterface({ input: engine.stdout }).on("line", (line) => {
-        if (
-          !closing &&
-          !window &&
-          line === `OpenMail: ${origin}/ | Ctrl+C to stop`
-        )
-          openWindow().catch(fail);
+        if (!closing && line === `OpenMail: ${origin}/ | Ctrl+C to stop`)
+          splash
+            .then(() => {
+              if (!closing) return loadMail();
+            })
+            .catch(fail);
       });
+      await splash;
     })
     .catch(fail);
 }

@@ -2,6 +2,10 @@
 
 [Попробовать без установки](https://openmail.neshtat.ru/) · [Первый запуск](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.10/docs/GUIDE.md#первый-запуск)
 
+На всех платформах при запуске встречает Пиксель. Заставка поддерживает светлую и тёмную темы и учитывает системное уменьшение движения.
+
+![Заставка OpenMail](https://raw.githubusercontent.com/NESHTAT/openmail/v0.1.0-alpha.10/docs/launch.png)
+
 ### Скачать
 
 | Система | Архив |

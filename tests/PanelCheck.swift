@@ -34,12 +34,27 @@ func checkPanel(_ app: OpenMail) async {
       """)
   }
   do {
+    for _ in 0..<100 {
+      if app.web.url != nil && !app.web.isLoading { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    try await run(
+      """
+      const bird = document.querySelector('#launch img');
+      const bounds = bird.getBoundingClientRect();
+      return bird.naturalWidth > 0 && Math.abs(bounds.x + bounds.width/2 - innerWidth/2) < 2
+        && document.querySelector('.launch-track').offsetWidth > 0;
+      """)
+    log("Launch screen OK")
+    app.start()
     for _ in 0..<300 {
       if app.ready && app.web.url?.path == "/login" { break }
       try await Task.sleep(for: .milliseconds(100))
     }
     guard app.ready, app.web.url?.path == "/login" else { throw CheckError.page("login") }
     log("login")
+    try await expectPage(
+      "getComputedStyle(document.querySelector('#launch')).visibility === 'hidden'")
     try await run(
       """
       const post=async(path,data)=>{

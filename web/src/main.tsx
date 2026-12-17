@@ -2003,11 +2003,7 @@ function App() {
   if (me.isSuccess && !me.data) return <Auth />;
   return (
     <>
-      {me.isPending ? (
-        <div className="boot">
-          <Collecting label="Открываю OpenMail" />
-        </div>
-      ) : me.isError ? (
+      {me.isPending ? null : me.isError ? (
         "Сервер недоступен"
       ) : (
         me.data && (

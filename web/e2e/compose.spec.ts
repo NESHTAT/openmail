@@ -37,7 +37,10 @@ test("Новое письмо: форматирование, вложение, �
     await link.getByLabel("Адрес ссылки").fill("https://example.org/plan");
     await click("Вставить");
     await expect(body.locator("a")).toHaveText("Прилагаю документ");
-    await expect(body.locator("a")).toHaveAttribute("href", "https://example.org/plan");
+    await expect(body.locator("a")).toHaveAttribute(
+      "href",
+      "https://example.org/plan",
+    );
     await body.fill("Прилагаю документ");
     await body.selectText();
     await click("Полужирный");

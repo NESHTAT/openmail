@@ -14,7 +14,7 @@ DIGESTS = {
 }
 
 
-def build_window(root, archive, engine, system):
+def build_window(root, archive, engine, system, launch):
     suffix = ".exe" if system == "win32" else ""
     runtime = archive.parent / f"electron-v{VERSION}-{system}-x64.zip"
     if not runtime.exists():
@@ -44,6 +44,7 @@ def build_window(root, archive, engine, system):
         write("LICENSE-OpenMail", (root / "LICENSE").read_bytes())
         write("resources/OpenMailEngine" + suffix, engine.read_bytes(), True)
         write("resources/app/main.cjs", (root / "desktop/electron/main.cjs").read_bytes())
+        write("resources/app/launch.html", launch.encode())
         write("resources/app/icon.png", (root / "web/public/apple-touch-icon.png").read_bytes())
         write("resources/app/package.json", b'{"name":"OpenMail","main":"main.cjs"}')
     if system == "linux":

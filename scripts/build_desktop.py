@@ -1,5 +1,6 @@
 """Build a native ZIP for the current host, including the compiled UI."""
 
+import base64
 import hashlib
 import importlib
 import io
@@ -121,10 +122,21 @@ arch = platform.machine().lower().replace("amd64", "x86_64")
 archive = dist / f"OpenMail-{system}-{arch}.zip"
 exe = "OpenMail.exe" if system == "Windows" else "OpenMail"
 verify_runtime(dist / exe)
+# The same first frame before the server starts and while React loads the session.
+page = (root / "web/index.html").read_text()
+body = page[page.index('<div id="launch"') : page.index('<script type="module"')]
+for frame in ("rest", "wave", "blink"):
+    sprite = f"pixel-{frame}.png"
+    encoded = base64.b64encode((root / "web/public" / sprite).read_bytes()).decode()
+    body = body.replace("/" + sprite, "data:image/png;base64," + encoded)
+css = (root / "web/public/launch.css").read_text()
+launch = f"""<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>OpenMail</title><style>{css}</style><body>{body}</body></html>"""
 if system == "macOS":
     from build_mac import build_mac, dmg
 
-    app = build_mac(root, dist / exe)
+    app = build_mac(root, dist / exe, launch)
     dmg(app)
     files = [
         (p, p.relative_to(dist).as_posix())
@@ -142,7 +154,7 @@ if system == "macOS":
 else:
     from build_window import build_window
 
-    build_window(root, archive, dist / exe, sys.platform)
+    build_window(root, archive, dist / exe, sys.platform, launch)
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n", newline="\n")
 print(archive.name, digest)

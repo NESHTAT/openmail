@@ -4,12 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OpenMail</title>
+    <link rel="stylesheet" href="/launch.css" />
     <link rel="stylesheet" href="/brand.css" />
     <link rel="icon" href="/mark.svg?v=2" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
   </head>
   <body>
     <div id="root"></div>
+    <div id="launch" role="status" aria-label="Загрузка OpenMail">
+      <div class="launch-bird" aria-hidden="true">
+        <img src="/pixel-rest.png" alt="" />
+        <img src="/pixel-wave.png" alt="" />
+        <img src="/pixel-blink.png" alt="" />
+      </div>
+      <div class="launch-name">OpenMail</div>
+      <div class="launch-track"></div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
