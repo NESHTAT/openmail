@@ -34,7 +34,9 @@ function daily(box: Box, open: () => void) {
     return stored !== null && stored !== day;
   };
   const morning = hour < 12 && ready("morning");
-  const due = box.next_due && box.next_due <= day && ready("deadlines");
+  const due =
+    [box.next_due, box.next_event].some((date) => date && date <= day) &&
+    ready("deadlines");
   if (!morning && !due) return;
   const text = morning
     ? due

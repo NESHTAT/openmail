@@ -120,6 +120,20 @@ messages = Table(
     UniqueConstraint("account", "folder", "epoch", "uid"),
 )
 
+events = Table(
+    "events",
+    schema,
+    pk(),
+    C("message", T, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True),
+    C("title", T, nullable=False),
+    C("kind", T, nullable=False),
+    C("day", T, nullable=False),
+    C("clock", T),
+    C("minutes", I, nullable=False),
+    C("state", T, nullable=False),
+    C("revision", I, nullable=False),
+)
+
 documents = Table(
     "documents",
     schema,

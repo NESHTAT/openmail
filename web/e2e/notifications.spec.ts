@@ -44,12 +44,16 @@ test("Уведомления: выбор ящика, приватность и �
       arrival: 5,
       days: 7,
       next_due: "2027-01-03",
+      next_event: "2027-01-02",
     }));
     await page.route("**/api/me", (route) =>
       route.fulfill({ json: { ...data, accounts: boxes } }),
     );
     await page.route("**/api/mail/*", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/memory/*", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/calendar/*", (route) =>
+      route.fulfill({ json: [] }),
+    );
     await page.clock.setFixedTime(new Date("2027-01-01T08:55:00+09:00"));
     await page.goto(origin + "/app");
     await page.getByRole("button", { name: "Настройки", exact: true }).click();
@@ -115,12 +119,13 @@ test("Уведомления: выбор ящика, приватность и �
     await page.getByRole("button", { name: "Почта", exact: true }).click();
     await refresh();
     expect(notices).toHaveLength(5);
-    await page.clock.setFixedTime(new Date("2027-01-03T09:05:00+09:00"));
+    await page.clock.setFixedTime(new Date("2027-01-02T09:05:00+09:00"));
     await refresh();
     await expect.poll(() => notices.length).toBe(6);
     expect(JSON.parse(notices[5])[1].body).toBe(
       "Утренняя сводка готова. Есть сроки на сегодня или просрочки.",
     );
+    boxes[0].next_event = "";
     await page.clock.setFixedTime(new Date("2027-01-04T15:00:00+09:00"));
     await refresh();
     await expect.poll(() => notices.length).toBe(7);

@@ -8,6 +8,7 @@ import {
   Trash2,
   Mails,
   CalendarDays,
+  CalendarRange,
   CheckCheck,
   FilePenLine,
   FolderKanban,
@@ -69,6 +70,7 @@ const groups = [
     "Рабочее пространство",
     [
       ["Сегодня", "Сегодня", CalendarDays],
+      ["Календарь", "Календарь", CalendarRange],
       ["Проекты", "Проекты", FolderKanban],
       ["Контакты", "Контакты", ContactRound],
       ["Умный поиск", "Умный поиск", Search],

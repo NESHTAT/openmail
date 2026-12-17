@@ -18,6 +18,7 @@ backend/__init__.py
 backend/agent.py
 backend/attachments.py
 backend/auth.py
+backend/calendar.py
 backend/connector.py
 backend/db.py
 backend/demo-scan.jpg
@@ -66,6 +67,7 @@ migrations/versions/b3058aff318d_inbox_cursor.py
 migrations/versions/ca487dc1341a_projects.py
 migrations/versions/df76ae9ed385_confirmed_memory.py
 migrations/versions/ef76cc3f012d_sorting_rules.py
+migrations/versions/f0bd851dd17a_mail_events.py
 pyproject.toml
 requirements.txt
 scripts/build_desktop.py
@@ -94,6 +96,7 @@ site/site.js
 site/sphere.webp
 tests/conftest.py
 tests/corpus.json
+tests/test_calendar.py
 tests/test_chat.py
 tests/test_contacts.py
 tests/test_documents.py
@@ -113,6 +116,7 @@ tests/test_sessions.py
 uv.lock
 web/art/postmaster.mjs
 web/e2e/access.spec.ts
+web/e2e/calendar.spec.ts
 web/e2e/chat-consent.spec.ts
 web/e2e/contacts.spec.ts
 web/e2e/folders.spec.ts
@@ -139,6 +143,7 @@ web/public/postmaster.webm
 web/public/postmaster.webp
 web/src/auth.css
 web/src/auth.tsx
+web/src/calendar.tsx
 web/src/category-picker.tsx
 web/src/chat.css
 web/src/chat.tsx
