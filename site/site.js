@@ -338,11 +338,45 @@ tabs("#examples", (index) => {
   done.checked = letters[index][6];
   reveal(find("#letter"));
 });
-tabs("#screens", (index) => {
-  Array.from(find("#preview").children).forEach((el, i) => {
-    el.hidden = i !== index;
-    if (i === index) reveal(el);
-  });
+const screens = find("#screens");
+const preview = find("#preview");
+const slides = Array.from(preview.children);
+const choices = Array.from(screens.querySelectorAll("button"));
+let displayed = 0;
+let requested = 0;
+
+function moveHighlight() {
+  const active = choices[requested];
+  if (!active.offsetWidth) return;
+  screens.style.setProperty("--x", `${active.offsetLeft}px`);
+  screens.style.setProperty("--y", `${active.offsetTop}px`);
+  screens.style.setProperty("--w", `${active.offsetWidth}px`);
+  screens.style.setProperty("--h", `${active.offsetHeight}px`);
+}
+const layout = new ResizeObserver(moveHighlight);
+layout.observe(screens);
+choices.forEach((button) => layout.observe(button));
+
+tabs("#screens", async (index) => {
+  requested = index;
+  moveHighlight();
+  const next = slides[index];
+  const images = next.matches("img") ? [next] : [...next.querySelectorAll("img")];
+  // Keep the previous frame visible on slow connections, even during rapid clicks.
+  for (const image of images) image.loading = "eager";
+  await Promise.allSettled(images.map((image) => image.decode()));
+  if (requested !== index || displayed === index) return;
+  slides[displayed].setAttribute("aria-hidden", "true");
+  next.removeAttribute("aria-hidden");
+  displayed = index;
+});
+screens.addEventListener("keydown", (event) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const button = choices[(requested + step + choices.length) % choices.length];
+  button.focus();
+  button.click();
 });
 function copy(button, source) {
   const original = button.textContent;

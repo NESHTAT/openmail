@@ -1,5 +1,34 @@
 import { expect, test, type Request } from "@playwright/test";
 
+test("Интерфейс: быстрая смена экранов без скачков окна", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("http://127.0.0.1:18081/#tour");
+  const tour = page.locator("#tour");
+  const active = page.locator("#preview > :not([aria-hidden])");
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const height = await tour.evaluate((el) => el.offsetHeight);
+    await page.locator("#screens button").evaluateAll((buttons) => {
+      for (const i of [1, 3, 4, 0, 2])
+        (buttons[i] as HTMLButtonElement).click();
+    });
+    await expect(active.locator("img")).toHaveCount(2);
+    await page.getByRole("button", { name: "Мобильный" }).focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(active).toHaveAttribute("alt", "Тёмная тема");
+    await page.getByRole("button", { name: "Редактор" }).click();
+    await expect(active).toHaveAttribute("alt", /Редактор/);
+    await expect(active).toHaveCSS("opacity", "1");
+    expect(await tour.evaluate((el) => el.offsetHeight)).toBe(height);
+    expect(
+      await tour.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+  }
+  await page.keyboard.press("Escape");
+  await expect(tour).toBeHidden();
+});
+
 test("Сайт и интерактивный пример независимы от кабинета", async ({ page }) => {
   const origin = "http://127.0.0.1:18081";
   const api: string[] = [];
