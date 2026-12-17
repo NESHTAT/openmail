@@ -1,0 +1,167 @@
+#launch {
+  --sky: #f7f9ff;
+  --glow: #deeaff;
+  --ink: #1d273e;
+  --accent: #4776ee;
+  --track: #d3def6;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse 420px 330px at 50% 46%, var(--glow), transparent),
+    var(--sky);
+  pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    visibility 180ms;
+}
+@media (prefers-color-scheme: dark) {
+  #launch {
+    --sky: #17191f;
+    --glow: #253453;
+    --ink: #f2f6ff;
+    --accent: #86adff;
+    --track: #36435e;
+  }
+}
+#root:not(:empty) ~ #launch {
+  visibility: hidden;
+  opacity: 0;
+}
+#root:not(:empty) ~ #launch *,
+#root:not(:empty) ~ #launch *::before,
+#root:not(:empty) ~ #launch *::after {
+  animation-play-state: paused;
+}
+#launch .launch-bird {
+  position: relative;
+  width: 110px;
+  height: 110px;
+  animation: mail-hover 2.4s ease-in-out infinite;
+}
+#launch .launch-bird::before,
+#launch .launch-bird::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  background: #ffba52;
+  box-shadow:
+    0 -5px #ffba52,
+    0 5px #ffba52,
+    5px 0 #ffba52,
+    -5px 0 #ffba52;
+  top: 28%;
+  left: -12%;
+  animation: mail-twinkle 2.4s ease-in-out infinite alternate;
+}
+#launch .launch-bird::after {
+  left: 110%;
+  top: 62%;
+  animation-delay: -2s;
+}
+#launch img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  animation: mail-rest 3.2s steps(1) infinite;
+}
+#launch img:nth-child(2) {
+  animation-name: mail-wave;
+  opacity: 0;
+}
+#launch img:nth-child(3) {
+  animation-name: mail-blink;
+  opacity: 0;
+}
+#launch .launch-name {
+  font:
+    700 34px/1.2 system-ui,
+    sans-serif;
+  letter-spacing: -1.6px;
+  margin: 14px 0 24px;
+}
+#launch .launch-track {
+  width: 148px;
+  height: 4px;
+  background: var(--track);
+  border-radius: 4px;
+  overflow: hidden;
+}
+#launch .launch-track::before {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: mail-progress 1.15s ease-in-out infinite alternate;
+}
+@keyframes mail-progress {
+  to {
+    transform: translateX(150%);
+  }
+}
+@keyframes mail-hover {
+  50% {
+    transform: translateY(-6px);
+  }
+}
+@keyframes mail-twinkle {
+  from {
+    opacity: 0.3;
+    transform: scale(0.65);
+  }
+}
+@keyframes mail-rest {
+  0%,
+  19%,
+  32%,
+  76% {
+    opacity: 1;
+  }
+  12%,
+  25%,
+  72% {
+    opacity: 0;
+  }
+}
+@keyframes mail-wave {
+  0%,
+  19%,
+  32% {
+    opacity: 0;
+  }
+  12%,
+  25% {
+    opacity: 1;
+  }
+}
+@keyframes mail-blink {
+  0%,
+  76% {
+    opacity: 0;
+  }
+  72% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #launch,
+  #launch *,
+  #launch *::before,
+  #launch *::after {
+    transition: none;
+    animation: none !important;
+  }
+  #launch .launch-track::before {
+    width: 100%;
+  }
+}

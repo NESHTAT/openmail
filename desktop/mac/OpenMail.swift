@@ -46,11 +46,13 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
     window.delegate = self
     window.center()
     window.setFrameAutosaveName("OpenMail")
-    let loading = NSTextField(labelWithString: "Открываю OpenMail…")
-    loading.alignment = .center
-    let stack = NSStackView(views: [loading])
-    stack.distribution = .gravityAreas
-    window.contentView = stack
+    window.contentView = web
+    web.underPageBackgroundColor = .windowBackgroundColor
+    if let url = Bundle.main.url(forResource: "launch", withExtension: "html"),
+      let html = try? String(contentsOf: url, encoding: .utf8)
+    {
+      web.loadHTMLString(html, baseURL: nil)
+    }
     web.navigationDelegate = self
     web.uiDelegate = self
     web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -61,7 +63,9 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
     panel.behavior = .transient
     panel.delegate = self
     show()
-    start()
+    #if !TEST_PANEL
+      start()
+    #endif
   }
 
   func menuIcon() -> NSImage {
@@ -180,7 +184,6 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
   func connected() {
     guard engine.isRunning && !stopping else { return }
     ready = true
-    window.contentView = web
     web.load(URLRequest(url: address))
   }
 
@@ -323,7 +326,9 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
       decisionHandler(.cancel)
       return
     }
-    if action.shouldPerformDownload
+    if !ready && url.absoluteString == "about:blank" {
+      decisionHandler(.allow)
+    } else if action.shouldPerformDownload
       && (local(url) || url.absoluteString.hasPrefix("blob:http://localhost:18082/"))
     {
       decisionHandler(.download)

@@ -9,6 +9,19 @@ dialog.composer {
   padding: 0 clamp(12px, 3vw, 26px) 20px;
   overflow-wrap: anywhere;
 }
+.composer dialog {
+  width: min(390px, 90vw);
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.composer dialog input {
+  display: block;
+  width: 100%;
+  margin: 8px 0 16px;
+}
+.composer dialog::backdrop,
 .composer::backdrop {
   background: #10203866;
 }

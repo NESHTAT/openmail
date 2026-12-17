@@ -136,6 +136,8 @@ function Editor({
   close,
 }: Props & { initial: Draft }) {
   const editor = useRef<HTMLDivElement>(null);
+  const linkDialog = useRef<HTMLDialogElement>(null);
+  const linkRange = useRef<Range | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const pictures = useRef<HTMLInputElement>(null);
   const [content, show] = useState(initial.content);
@@ -387,16 +389,17 @@ function Editor({
             aria-label="Ссылка"
             title="Ссылка"
             onClick={() => {
-              const href = prompt("Адрес ссылки (https://…)");
-              if (!href) return;
-              if (!/^https?:\/\/[^\s]+$/i.test(href)) {
-                warn("Для ссылки нужен адрес http:// или https://");
-                return;
-              }
-              const anchor = document.createElement("a");
-              anchor.href = href;
-              anchor.textContent = window.getSelection()?.toString() || href;
-              command("insertHTML", anchor.outerHTML);
+              editor.current!.focus();
+              const selection = window.getSelection();
+              linkRange.current =
+                selection?.rangeCount &&
+                editor.current!.contains(
+                  selection.getRangeAt(0).commonAncestorContainer,
+                )
+                  ? selection.getRangeAt(0).cloneRange()
+                  : null;
+              linkDialog.current!.querySelector("form")!.reset();
+              linkDialog.current!.showModal();
             }}
           >
             <Link />
@@ -431,6 +434,54 @@ function Editor({
             <Sparkles /> Проверить с Пикселем
           </button>
         </div>
+        <dialog
+          ref={linkDialog}
+          aria-label="Вставить ссылку"
+          onCancel={(event) => event.stopPropagation()}
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const href = String(
+                new FormData(event.currentTarget).get("url"),
+              ).trim();
+              const range = linkRange.current;
+              linkDialog.current!.close();
+              editor.current!.focus();
+              const selection = window.getSelection();
+              if (
+                selection &&
+                range &&
+                editor.current!.contains(range.commonAncestorContainer)
+              ) {
+                selection.removeAllRanges();
+                selection.addRange(range);
+              }
+              const anchor = document.createElement("a");
+              anchor.href = href;
+              anchor.textContent = selection?.toString() || href;
+              command("insertHTML", anchor.outerHTML);
+            }}
+          >
+            <label>
+              Адрес ссылки
+              <input
+                name="url"
+                required
+                type="url"
+                pattern="https?://\S+"
+                placeholder="https://…"
+                autoFocus
+              />
+            </label>
+            <div className="letter-buttons">
+              <button type="button" onClick={() => linkDialog.current!.close()}>
+                Отмена
+              </button>
+              <button type="submit">Вставить</button>
+            </div>
+          </form>
+        </dialog>
         <div
           className="letter-body"
           role="textbox"

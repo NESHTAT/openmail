@@ -122,7 +122,7 @@ const passwordPages: Record<string, string> = {
   "imap.yandex.ru": "https://id.yandex.ru/security/app-passwords",
 };
 async function authorize(data: Record<string, unknown>) {
-  if (navigator.userAgent.includes("OpenMailMac/")) {
+  if (/OpenMail(Mac|Desktop)\//.test(navigator.userAgent)) {
     alert(
       "Для подключения OAuth откройте OpenMail в браузере через меню приложения и войдите в тот же аккаунт.",
     );
@@ -2003,11 +2003,7 @@ function App() {
   if (me.isSuccess && !me.data) return <Auth />;
   return (
     <>
-      {me.isPending ? (
-        <div className="boot">
-          <Collecting label="Открываю OpenMail" />
-        </div>
-      ) : me.isError ? (
+      {me.isPending ? null : me.isError ? (
         "Сервер недоступен"
       ) : (
         me.data && (

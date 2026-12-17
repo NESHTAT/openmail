@@ -1,7 +1,6 @@
 """Verify that the shipped ZIP starts with a clean, offline profile."""
 
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -27,6 +26,7 @@ def main():
                     name,
                     contents + "MacOS/OpenMail",
                     contents + "Resources/OpenMail.icns",
+                    contents + "Resources/launch.html",
                     contents + "Resources/Sparkle-LICENSE",
                     contents + "Resources/pixel-rest.png",
                     contents + "Resources/pixel-wave.png",
@@ -38,7 +38,20 @@ def main():
                 expected.update(n for n in bundle.namelist() if n.startswith(framework))
                 expected.add(framework + "Versions/B/Sparkle")
             else:
-                expected = {"LICENSE", name}
+                launcher = "OpenMail/" + name
+                name = "OpenMail/resources/OpenMailEngine" + (".exe" if os.name == "nt" else "")
+                expected = set(bundle.namelist())
+                if not {
+                    launcher,
+                    name,
+                    "OpenMail/resources/app/main.cjs",
+                    "OpenMail/resources/app/launch.html",
+                    "OpenMail/LICENSE",
+                    "OpenMail/LICENSES.chromium.html",
+                }.issubset(expected):
+                    raise ValueError("Incomplete window bundle")
+                if "OpenMail/resources/default_app.asar" in expected:
+                    raise ValueError("Unexpected default app")
             if set(bundle.namelist()) != expected:
                 raise ValueError("Unexpected desktop archive contents")
             app = Path(folder) / "app"
@@ -46,6 +59,9 @@ def main():
                 subprocess.run(["ditto", "-x", "-k", archive, app], check=True)
             else:
                 bundle.extractall(app)
+                for item in bundle.infolist():
+                    if item.external_attr >> 16 & 0o111:
+                        (app / item.filename).chmod(0o755)
             executable = app / name
         executable.chmod(0o700)
         if sys.platform == "darwin":
@@ -54,11 +70,18 @@ def main():
                 ["codesign", "--verify", "--deep", "--strict", app / "OpenMail.app"], check=True
             )
         env = os.environ.copy()
-        for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"):
+        for key in (
+            "HOME",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+        ):
             env[key] = str(profile)
         env.update(OPENMAIL_NO_BROWSER="1", OPENMAIL_PORT="18188", IMAP_HOSTS="")
         proc = subprocess.Popen(
-            [str(executable), *(["--managed"] if sys.platform == "darwin" else [])],
+            [str(executable), "--managed"],
             cwd=executable.parent,
             env=env,
             start_new_session=os.name != "nt",
@@ -81,24 +104,18 @@ def main():
                 print(f"{archive.name}: startup, UI and session checks passed")
         finally:
             if proc.poll() is None:
-                if sys.platform == "darwin":
-                    proc.stdin.close()
-                elif os.name == "nt":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], check=True)
-                else:
-                    os.killpg(proc.pid, signal.SIGINT)
+                proc.stdin.close()
                 proc.wait(timeout=20)
-            if os.name == "nt":
-                # Windows can keep the image mapped briefly after taskkill exits.
-                deadline = time.monotonic() + 15
-                while True:
-                    try:
-                        executable.unlink()
-                        break
-                    except PermissionError:
-                        if time.monotonic() >= deadline:
-                            raise
-                        time.sleep(0.25)
+        if sys.platform != "darwin":
+            if sys.platform == "linux" and "--installed" in sys.argv:
+                launcher = "/opt/OpenMail/OpenMail"
+            subprocess.run(
+                [app / launcher, "--check-window", f"--user-data-dir={profile / 'chromium'}"],
+                env=env,
+                check=True,
+                timeout=100,
+            )
+            print(f"{archive.name}: login window, renderer isolation and shutdown passed")
 
 
 if __name__ == "__main__":

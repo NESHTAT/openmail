@@ -97,7 +97,7 @@ def icon(root, resources, folder):
     subprocess.run(["iconutil", "-c", "icns", icons, "-o", resources / "OpenMail.icns"], check=True)
 
 
-def build_mac(root: Path, engine: Path):
+def build_mac(root: Path, engine: Path, launch: str):
     version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
     with tempfile.TemporaryDirectory(dir=root / "dist") as temp:
         folder = Path(temp)
@@ -112,8 +112,9 @@ def build_mac(root: Path, engine: Path):
         (folder / "Sparkle.framework").rename(frameworks / "Sparkle.framework")
         shutil.copyfile(folder / "LICENSE", contents / "Resources/Sparkle-LICENSE")
         icon(root, contents / "Resources", folder)
+        (contents / "Resources/launch.html").write_text(launch)
         for frame in ("rest", "wave", "blink"):
-            with Image.open(root / f"desktop/mac/pixel-{frame}.png") as sprite:
+            with Image.open(root / f"web/public/pixel-{frame}.png") as sprite:
                 sprite.resize((88, 88), Image.Resampling.NEAREST).save(
                     contents / f"Resources/pixel-{frame}.png"
                 )

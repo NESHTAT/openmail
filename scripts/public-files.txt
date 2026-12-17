@@ -6,6 +6,7 @@
 .github/workflows/distribute.yml
 .github/workflows/pages.yml
 .github/workflows/quality-fast.yml
+.github/workflows/windows-linux.yml
 .gitignore
 AGENTS.md
 CONTRIBUTING.md
@@ -36,12 +37,10 @@ backend/search.py
 backend/status.py
 backend/worker.py
 compose.yaml
+desktop/electron/main.cjs
 desktop/mac/OpenMail.swift
 desktop/mac/Panel.swift
 desktop/mac/main.swift
-desktop/mac/pixel-rest.png
-desktop/mac/pixel-wave.png
-desktop/mac/pixel-blink.png
 docs/ARCHITECTURE.md
 docs/DATA_MODEL.md
 docs/ENGINEERING.md
@@ -56,6 +55,7 @@ docs/folders.png
 docs/mobile-reader.png
 docs/mobile.png
 docs/menu-bar.png
+docs/launch.png
 docs/openmail-dark.svg
 docs/projects.png
 docs/search.png
@@ -83,6 +83,7 @@ pyproject.toml
 requirements.txt
 scripts/build_desktop.py
 scripts/build_mac.py
+scripts/build_window.py
 scripts/check-fast.sh
 scripts/check_panel.py
 scripts/check_parser.py
@@ -155,6 +156,10 @@ web/public/Inter-LICENSE
 web/public/Manrope-LICENSE
 web/public/apple-touch-icon.png
 web/public/brand.css
+web/public/launch.css
+web/public/pixel-rest.png
+web/public/pixel-wave.png
+web/public/pixel-blink.png
 web/public/mark.svg
 web/public/openmail.svg
 web/public/postmaster.mp4
