@@ -1,0 +1,103 @@
+import hashlib
+import re
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+
+from . import sandbox
+from .auth import throttle, upsert, user
+from .db import accounts as a
+from .db import documents as d
+from .db import engine
+from .db import messages as m
+from .documents import FORMATS
+from .mail_oauth import mailbox
+
+router = APIRouter(prefix="/api/documents")
+DEMO_NAME = "План экранов.csv"
+DEMO_SCAN = "Скан заказа.jpg"
+DEMO_DATA = "Экран;Версия;Статус\nНавигация;02;Готово\nКаталог;03;На проверке".encode()
+
+
+def owned(db, owner, message, lock=False):
+    stmt = (
+        select(
+            a.c.id,
+            m.c.uid,
+            m.c.epoch,
+            m.c.folder,
+            m.c.files,
+            a.c.host,
+            a.c.login,
+            a.c.secret,
+            a.c.oauth,
+        )
+        .select_from(m.join(a))
+        .where(m.c.id == message, a.c.owner == owner)
+    )
+    row = db.execute(stmt.with_for_update() if lock else stmt).first()
+    if not row:
+        raise HTTPException(404)
+    return row
+
+
+@router.get("/{message}")
+def list_documents(message: str, u=Depends(user)):
+    with engine.connect() as db:
+        owned(db, u.id, message)
+        return [dict(row) for row in db.execute(select(d).where(d.c.message == message)).mappings()]
+
+
+@router.post("/{message}/{part}/remove")
+def forget(message: str, part: int, u=Depends(user)):
+    with engine.begin() as db:
+        owned(db, u.id, message, True)
+        db.execute(d.delete().where(d.c.message == message, d.c.part == part))
+
+
+@router.post("/{message}/{part}")
+def read_document(message: str, part: int, request: Request, u=Depends(user)):
+    with engine.connect() as db:
+        row = owned(db, u.id, message)
+        if not 0 <= part < len(row.files):
+            raise HTTPException(404)
+        filename = row.files[part]
+        kind = filename.rsplit(".", 1)[-1].lower()
+        if kind not in FORMATS or not re.fullmatch(r"[^/\\:\x00-\x1f]+[.][a-zA-Z]+", filename):
+            raise HTTPException(415, "Формат или имя файла не поддерживаются")
+        if db.scalar(select(d.c.message).where(d.c.message == message, d.c.part == part)):
+            return
+    throttle(request, u.email, "document")
+    if row.host:
+        try:
+            data = mailbox(row).attachment(row.epoch, row.uid, part, filename, row.folder)
+        except Exception:
+            raise HTTPException(409, "Обновите почту и проверьте доступ к источнику") from None
+    elif filename == DEMO_NAME:
+        data = DEMO_DATA
+    elif filename == DEMO_SCAN:
+        data = Path(__file__).with_name("demo-scan.jpg").read_bytes()
+    else:
+        raise HTTPException(404)
+    try:
+        text = sandbox.request(kind, data)
+    except OSError:
+        raise HTTPException(503, "Изолированный обработчик недоступен") from None
+    except ValueError:
+        raise HTTPException(
+            422, "Не удалось прочитать файл или распознать текст. Лимит 1 МБ, изображения до 12 Мп."
+        ) from None
+    with engine.begin() as db:
+        owned(db, u.id, message, True)
+        db.execute(
+            upsert(d)
+            .values(
+                message=message,
+                part=part,
+                sha256=hashlib.sha256(data).hexdigest(),
+                text=text,
+                version="extract-2",
+            )
+            .on_conflict_do_nothing()
+        )

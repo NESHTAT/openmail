@@ -1,0 +1,24 @@
+.mail-brand {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  text-decoration: none;
+  color: inherit;
+  font:
+    600 19px/1.5 "Manrope Variable",
+    Arial,
+    sans-serif;
+  letter-spacing: normal;
+}
+.mail-logo::before {
+  content: "";
+  width: min(7em, 128px);
+  aspect-ratio: 64 / 12;
+  background: currentColor;
+  mask: url(openmail.svg) center / contain no-repeat;
+}
+@media (max-width: 430px) {
+  .mail-brand {
+    font-size: clamp(14px, 4.6vw, 19px);
+  }
+}

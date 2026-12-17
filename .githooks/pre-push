@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+while read -r _ sha _ _; do
+  [[ "$sha" != 0000000000000000000000000000000000000000 ]] || continue
+  if [[ "$(git rev-parse "$sha^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+    echo "Check out the commit being pushed before running checks." >&2
+    exit 1
+  fi
+done
+git diff --quiet HEAD -- || { echo "Commit or stash tracked changes first." >&2; exit 1; }
+diff -u <(git ls-tree -r --name-only HEAD | LC_ALL=C sort) <(LC_ALL=C sort scripts/public-files.txt)
+export PATH="$PWD/.venv:$PATH"
+gitleaks git --redact --log-opts="HEAD" .
+exec bash scripts/check-fast.sh

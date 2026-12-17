@@ -1,0 +1,135 @@
+import os
+
+from sqlalchemy import (
+    JSON,
+    ForeignKey,
+    ForeignKeyConstraint,
+    MetaData,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    event,
+)
+from sqlalchemy import BigInteger as I
+from sqlalchemy import Column as C
+from sqlalchemy import Text as T
+
+engine = create_engine(
+    os.getenv("DATABASE_URL", "sqlite:///openmail.db"), pool_pre_ping=True, hide_parameters=True
+)
+if engine.dialect.name == "sqlite":
+
+    @event.listens_for(engine, "connect")
+    def enable_fk(db, _):
+        db.execute("PRAGMA foreign_keys=ON")
+
+
+schema = MetaData()
+
+
+def pk():
+    return C("id", T, primary_key=True)
+
+
+def owner():
+    return C("owner", T, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+
+
+users = Table(
+    "users",
+    schema,
+    pk(),
+    C("email", T, unique=True, nullable=False),
+    C("password", T, nullable=False),
+    C("active_model", T),
+)
+models = Table(
+    "models",
+    schema,
+    pk(),
+    owner(),
+    C("provider", T, nullable=False),
+    C("model", T, nullable=False),
+    C("secret", T, nullable=False),
+    C("chat_consent_at", I),
+    UniqueConstraint("owner", "provider", "model"),
+)
+sessions = Table("sessions", schema, pk(), owner(), C("expires", I))
+codes = Table("codes", schema, pk(), C("digest", T), C("expires", I), C("tries", I))
+limits = Table("limits", schema, pk(), C("n", I), C("expires", I))
+oauth_requests = Table(
+    "oauth_requests",
+    schema,
+    pk(),
+    owner(),
+    C("expires", I, nullable=False),
+    C("payload", T, nullable=False),
+)
+accounts = Table(
+    "accounts",
+    schema,
+    pk(),
+    owner(),
+    C("host", T),
+    C("login", T),
+    C("oauth", T),
+    C("folders", JSON),
+    C("secret", T),
+    C("days", I),
+    C("state", T),
+    C("due", I),
+    C("lease", T),
+    C("errors", I),
+    C("last_sync", I),
+    UniqueConstraint("owner", "host", "login"),
+)
+messages = Table(
+    "messages",
+    schema,
+    pk(),
+    C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False),
+    C("folder", T),
+    C("epoch", T),
+    C("uid", I),
+    C("sender", T),
+    C("recipients", T),
+    C("subject", T),
+    C("received", I),
+    C("thread", T),
+    C("body", T),
+    C("files", JSON),
+    C("unread", I),
+    C("analysis", JSON),
+    C("category", T),
+    C("task", T),
+    C("draft", T),
+    UniqueConstraint("account", "folder", "epoch", "uid"),
+)
+
+documents = Table(
+    "documents",
+    schema,
+    C("message", T, ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True),
+    C("part", I, primary_key=True),
+    C("sha256", T, nullable=False),
+    C("text", T, nullable=False),
+    C("version", T, nullable=False),
+)
+
+memory = Table(
+    "memory",
+    schema,
+    pk(),
+    C("message", T, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True),
+    C("part", I),
+    C("quote", T, nullable=False),
+    C("note", T, nullable=False),
+    C("kind", T, nullable=False),
+    C("due", T),
+    C("state", T, nullable=False),
+    C("created", I, nullable=False),
+    C("revision", I, nullable=False),
+    ForeignKeyConstraint(
+        ["message", "part"], ["documents.message", "documents.part"], ondelete="CASCADE"
+    ),
+)

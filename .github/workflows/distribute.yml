@@ -1,0 +1,80 @@
+name: OpenMail developer release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: openmail-distribution
+  cancel-in-progress: false
+jobs:
+  fast:
+    if: github.repository == 'NESHTAT/openmail' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/quality-fast.yml
+  checks:
+    needs: fast
+    if: github.repository == 'NESHTAT/openmail' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/checks.yml
+  build:
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/package_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openmail-bundle
+          path: dist/openmail-*.zip*
+          if-no-files-found: error
+  desktop:
+    needs: checks
+    strategy:
+      matrix:
+        os: [macos-15, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - run: uv run --frozen --no-dev --with pyinstaller==6.22.3 python scripts/build_desktop.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/OpenMail-*.zip*
+          if-no-files-found: error
+  release:
+    needs: [build, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs
+      - uses: actions/download-artifact@v4
+        with:
+          name: openmail-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+      - run: |
+          sha256sum --check ./*.zip.sha256
+          for name in macOS-arm64 Windows-x86_64 Linux-x86_64; do
+            test -s "OpenMail-$name.zip"
+            test -s "OpenMail-$name.zip.sha256"
+          done
+          gh release create v0.1.0-alpha.1 ./*.zip ./*.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "OpenMail v0.1.0-alpha.1 — почта без суеты" \
+            --notes-file docs/RELEASE.md
+        env:
+          GH_TOKEN: ${{ github.token }}

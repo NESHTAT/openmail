@@ -1,0 +1,257 @@
+.shell .sidebar {
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: stretch;
+  flex: none;
+  position: relative;
+  width: clamp(210px, 16vw, 252px);
+  margin: 0;
+  padding: 0 12px;
+  gap: 20px;
+  border: 0;
+  overflow: auto;
+  scrollbar-width: none;
+  transition: width 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sidebar .fold {
+  position: absolute;
+  right: 14px;
+  top: 5px;
+  color: var(--soft);
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  z-index: 1;
+}
+.side-group {
+  display: grid;
+  gap: 3px;
+}
+.side-group small {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin: 3px 11px;
+  font-size: 11px;
+  letter-spacing: 0.025em;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.side-group:last-child {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 12px 0 4px;
+}
+.side-group:last-child small {
+  display: none;
+}
+.side-group button {
+  justify-content: flex-start;
+  position: relative;
+  isolation: isolate;
+  height: 39px;
+  padding: 0 11px;
+  white-space: nowrap;
+  gap: 10px;
+  font-size: 13px;
+  letter-spacing: -0.012em;
+  font-weight: 480;
+  color: light-dark(#4a505b, #bfc3cc);
+}
+.side-group button[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.side-group button i {
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow:
+    0 2px 4px #141c2b08,
+    0 1px 2px #141c2b04;
+  z-index: -1;
+}
+.side-group button span {
+  color: inherit;
+  overflow: hidden;
+  transition:
+    opacity 0.16s,
+    translate 0.22s;
+}
+.side-group button b {
+  font-size: 11px;
+  font-weight: 540;
+  margin-left: auto;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+  animation: arrive 0.24s ease-out;
+}
+.side-group button[aria-current] b {
+  color: var(--blue);
+}
+.side-group button svg {
+  transition: transform 0.28s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+.side-group button:enabled:hover svg {
+  transform: translateY(-1px) scale(1.09);
+}
+.shell .sidebar.mini {
+  width: 66px;
+}
+.mini .fold {
+  right: 16px;
+}
+.sidebar-logo {
+  display: flex;
+  align-items: center;
+  height: 39px;
+  margin-left: 9px;
+}
+.sidebar-logo .mail-logo::before {
+  flex: none;
+}
+.compact-logo {
+  display: block;
+  flex: none;
+  width: 26px;
+  overflow: hidden;
+  color: var(--ink);
+}
+.mail-logo.compact-logo::before {
+  display: block;
+  width: 128px;
+}
+.mini .side-group small,
+.mini .side-group button span,
+.mini .side-group button b {
+  opacity: 0;
+  translate: -5px;
+  pointer-events: none;
+}
+.mini .side-group button {
+  overflow: hidden;
+}
+.mini .side-group:nth-of-type(2) small {
+  height: 1px;
+}
+.mini .side-group:nth-of-type(2) {
+  border-top: 1px solid var(--line);
+}
+.shell .setup .center {
+  margin: 0;
+  min-height: 0;
+  padding: 5vh max(4%, calc((100% - 1190px) / 2));
+  gap: 4vw;
+}
+.drawer {
+  padding: 0;
+  margin: auto auto 0;
+  border: 0;
+  border-radius: 24px 24px 0 0;
+  color: var(--ink);
+  background: var(--bg);
+  width: min(480px, 100vw);
+  max-width: 100%;
+  max-height: 88dvh;
+  transform: translateY(100%);
+  transition:
+    transform 0.28s cubic-bezier(0.2, 0.8, 0.24, 1),
+    display 0.28s allow-discrete,
+    overlay 0.28s allow-discrete;
+}
+.drawer[open] {
+  transform: none;
+}
+.drawer::backdrop {
+  background: #090c154d;
+  backdrop-filter: blur(4px);
+  animation: veil 0.26s ease-out;
+}
+@starting-style {
+  .drawer[open] {
+    transform: translateY(100%);
+  }
+}
+@keyframes veil {
+  from {
+    opacity: 0;
+  }
+}
+.shell .drawer .sidebar {
+  width: 100%;
+  max-height: 88dvh;
+  gap: 8px;
+  padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+}
+.drawer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 11px;
+  font-size: 18px;
+}
+.drawer .voice-action {
+  justify-content: flex-start;
+  min-height: 44px;
+  font-size: 15px;
+  gap: 10px;
+}
+.drawer .side-group button {
+  height: 44px;
+  font-size: 15px;
+}
+@media (min-width: 801px) {
+  .shell .topbar > .mail-brand {
+    display: none;
+  }
+  .shell .topbar {
+    padding-left: calc(clamp(210px, 16vw, 252px) + 10px);
+    transition: padding-left 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .shell:has(.sidebar.mini) .topbar {
+    padding-left: 76px;
+  }
+  .topbar .chat-launch {
+    margin-left: auto;
+  }
+  .desk > .sidebar {
+    margin-top: -52px;
+  }
+  .sidebar-logo {
+    margin-bottom: 10px;
+  }
+  .topbar .finder {
+    position: static;
+    translate: none;
+    width: min(460px, 44vw);
+  }
+  .desk .rail {
+    display: none;
+  }
+  .desk .inbox {
+    width: clamp(268px, 22vw, 356px);
+  }
+  .desk .reader {
+    --space: clamp(22px, 2.25vw, 42px);
+  }
+}
+@media (max-width: 800px) {
+  .desk > .sidebar {
+    display: none;
+  }
+  .shell .topbar .chat-launch {
+    display: none;
+  }
+  .shell .setup .center {
+    margin: 0 8px 8px;
+    padding: 22px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer::backdrop {
+    animation: none;
+  }
+}

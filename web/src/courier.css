@@ -1,0 +1,159 @@
+svg.courier {
+  width: 44px;
+  height: 44px;
+  overflow: visible;
+  flex: none;
+}
+.bird-eye,
+.bird-head {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.bird-eye {
+  animation: blink-mail 5.3s infinite;
+}
+.bird-head {
+  animation: look-mail 7s ease-in-out infinite;
+}
+.flying .bird,
+button:hover .courier .bird {
+  animation: float-mail 1.45s ease-in-out infinite;
+}
+.wing-up {
+  opacity: 0;
+}
+.flying .bird-wing {
+  animation: flap-mail 0.5s steps(1) infinite;
+}
+.flying .wing-up {
+  animation: flap-mail 0.5s steps(1) -0.25s infinite;
+}
+.collecting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  height: 100%;
+  min-height: 220px;
+  gap: 16px;
+  font-size: 15px;
+  font-weight: 550;
+  animation: arrive 0.32s ease-out backwards;
+}
+.pixel-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+}
+.pixel-wave i {
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  animation: wave-mail 1.25s ease-in-out infinite;
+}
+.pixel-wave i:nth-child(2) {
+  animation-delay: 0.09s;
+}
+.pixel-wave i:nth-child(3) {
+  animation-delay: 0.18s;
+}
+.pixel-wave i:nth-child(4) {
+  animation-delay: 0.27s;
+}
+.pixel-wave i:nth-child(5) {
+  animation-delay: 0.36s;
+}
+.shell .chat-launch {
+  flex: none;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+}
+.chat-launch svg.courier {
+  width: 36px;
+  height: 36px;
+}
+.chat-launch[aria-expanded="true"] {
+  background: var(--tint);
+}
+.agent-title {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  font-weight: 570;
+  color: var(--ink);
+}
+.agent-title small {
+  font-weight: 450;
+  letter-spacing: normal;
+}
+.agent-title {
+  font-size: 21px;
+}
+.assistant h2 svg.courier {
+  width: 66px;
+  height: 66px;
+}
+.assistant > button {
+  animation: arrive 0.28s ease-out backwards;
+}
+.sync .pixel-wave {
+  color: var(--blue);
+}
+@keyframes blink-mail {
+  0%,
+  62%,
+  66%,
+  100% {
+    transform: scaleY(1);
+  }
+  64% {
+    transform: scaleY(0.24);
+  }
+}
+@keyframes look-mail {
+  0%,
+  72%,
+  92%,
+  100% {
+    transform: none;
+  }
+  78%,
+  86% {
+    transform: translate(1px, -1px);
+  }
+}
+@keyframes float-mail {
+  50% {
+    transform: translateY(-1px);
+  }
+}
+@keyframes flap-mail {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes wave-mail {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .courier *,
+  .pixel-wave i,
+  .collecting {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,301 @@
+import socket
+import socketserver
+import ssl
+import threading
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from time import perf_counter
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import select
+
+from backend import connector, worker
+from backend.db import accounts, engine
+
+
+class FixtureIMAP(socketserver.StreamRequestHandler):
+    def handle(self):
+        state = self.server.state
+        self.wfile.write(b"* OK fixture\r\n")
+        for line in self.rfile:
+            tag, cmd = line.rstrip().split(b" ", 1)
+            reply = b""
+            if cmd == b"CAPABILITY":
+                reply = b"* CAPABILITY IMAP4rev1\r\n"
+            elif cmd.startswith(b"LOGIN "):
+                if state.get("expired"):
+                    self.wfile.write(tag + b" NO auth failed\r\n")
+                    continue
+            elif cmd.startswith(b"LIST "):
+                reply = state.get("folders", b'* LIST (\\Sent) "/" "Sent Items"\r\n')
+            elif cmd in (b"EXAMINE INBOX", b'EXAMINE "Sent Items"'):
+                state.setdefault("selected", []).append(cmd)
+                reply = b"* OK [UIDVALIDITY %d] epoch\r\n" % state["epoch"]
+            elif cmd.startswith(b"UID SEARCH SINCE "):
+                if state["fail"]:
+                    return
+                reply = b"* SEARCH " + b" ".join(str(i).encode() for i in state["ids"]) + b"\r\n"
+            elif cmd.startswith(b"UID SEARCH UID "):
+                reply = (
+                    b"* SEARCH "
+                    + b" ".join(str(i).encode() for i in state.get("outside", []))
+                    + b"\r\n"
+                )
+            elif cmd.startswith(b"UID FETCH ") and b"FLAGS" in cmd:
+                for uid in state["ids"]:
+                    reply += b"* 1 FETCH (UID %d FLAGS (%s) RFC822.SIZE %d)\r\n" % (
+                        uid,
+                        state["flags"],
+                        len(state["message"]),
+                    )
+            elif b"BODY.PEEK[]" in cmd:
+                state["reads"] += 1
+                data = state["message"]
+                reply = (
+                    b"* 1 FETCH (UID %s BODY[]<0> {%d}\r\n" % (cmd.split()[2], len(data))
+                    + data
+                    + b")\r\n"
+                )
+            elif cmd == b"LOGOUT":
+                self.wfile.write(b"* BYE closing\r\n" + tag + b" OK done\r\n")
+                return
+            else:
+                self.wfile.write(tag + b" BAD unsupported\r\n")
+                return
+            self.wfile.write(reply + tag + b" OK done\r\n")
+
+
+@pytest.fixture
+def stand(monkeypatch, tmp_path):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "imap.example.org")])
+    start = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .issuer_name(name)
+        .subject_name(name)
+        .public_key(key.public_key())
+        .serial_number(42)
+        .not_valid_before(start - timedelta(days=1))
+        .not_valid_after(start + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("imap.example.org")]), False)
+        .sign(key, hashes.SHA256())
+    )
+    path = tmp_path / "fixture.pem"
+    path.write_bytes(
+        cert.public_bytes(serialization.Encoding.PEM)
+        + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(path)
+    monkeypatch.setenv("SSL_CERT_FILE", str(path))
+    msg = EmailMessage()
+    msg["Message-ID"] = "<same@example.org>"
+    msg["Subject"] = "Проект"
+    msg.set_content("Проверьте документ.", charset="windows-1251")
+    msg.add_attachment(b"fake", maintype="application", subtype="pdf", filename="тест.pdf")
+    with socketserver.TCPServer(("127.0.0.1", 0), FixtureIMAP) as server:
+        server.state = dict(
+            ids=[1, 2], epoch=10, flags=b"", reads=0, fail=False, message=msg.as_bytes()
+        )
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        connect = socket.create_connection
+        monkeypatch.setattr(connector, "resolve", lambda host: "127.0.0.1")
+        monkeypatch.setattr(
+            socket,
+            "create_connection",
+            lambda addr, timeout: connect(server.server_address, timeout),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.state
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_provider_selection(register, monkeypatch):
+    c = register[0]()
+    params = dict(login=" Test@YA.RU ", password="test-secret")
+    assert c.post("/api/accounts", json=params).status_code == 400
+    monkeypatch.setenv("IMAP_HOSTS", "imap.yandex.ru,imap.mail.ru")
+    assert c.post("/api/accounts", json=dict(params, host="imap.mail.ru")).status_code == 400
+    assert c.post("/api/accounts", json=params).is_success
+    box = c.get("/api/me").json()["accounts"][0]
+    assert (box["host"], box["login"]) == ("imap.yandex.ru", "Test@YA.RU")
+    assert connector.suggested_host("test@mail.ru.example.org") is None
+
+
+def test_sync_over_tls(stand, register):
+    c = register[0]()
+    id = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+
+    def sync(label=None):
+        with engine.begin() as db:
+            assert db.scalar(select(accounts.c.secret)) != "test-secret"
+            db.execute(accounts.update().values(due=0))
+        start = perf_counter()
+        assert worker.tick()
+        if label:
+            print(f"{label}: {(perf_counter() - start) * 1000:.2f} ms")
+        return c.get("/api/mail/" + id).json()
+
+    first = sync("initial")
+    assert len(first) == 2 and stand["reads"] == 2
+    assert c.get("/api/me").json()["accounts"][0]["unread"] == 2
+    assert first[0]["files"] == ["тест.pdf"]
+    assert first[0]["analysis"]["task"] == "Проверьте документ."
+    stand["flags"] = b"\\Seen"
+    assert not sync("incremental")[0]["unread"] and stand["reads"] == 2
+    assert c.get("/api/me").json()["accounts"][0]["unread"] == 0
+    stand.update(fail=True, ids=[2])
+    assert len(sync()) == 2
+    with engine.connect() as db:
+        assert db.scalar(select(accounts.c.errors)) == 1
+    stand["fail"] = False
+    assert len(sync()) == 1
+    stand["epoch"] = 11
+    assert sync()[0]["id"] not in [r["id"] for r in first]
+    assert stand["reads"] == 3
+    stand["ids"] = []
+    assert sync() == []
+    stand["expired"] = True
+    sync()
+    assert c.get("/api/me").json()["accounts"][0]["state"] == "Обновите пароль IMAP"
+    assert not worker.tick()
+    stand["expired"] = False
+    assert c.post("/api/credential/" + id, json={"password": "replacement"}).is_success
+    assert worker.tick()
+    assert c.get("/api/me").json()["accounts"][0]["state"] == "Готово"
+
+
+def test_folder_isolation(stand, register):
+    c = register[0]()
+    other = register[0]("other@example.org")
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    url = "/api/folders/" + box
+    data = {"folder": "SENT", "enabled": True}
+    assert other.post(url, json=data).status_code == 404
+    assert c.post(url, json=dict(data, folder="INBOX")).status_code == 422
+    assert worker.tick()
+    assert stand["selected"] == [b"EXAMINE INBOX"]
+    assert c.post(url, json=data).is_success
+    assert worker.tick()
+    assert stand["selected"][-1] == b'EXAMINE "Sent Items"'
+    rows = c.get("/api/mail/" + box).json()
+    assert len(rows) == 4
+    assert len({(r["folder"], r["uid"]) for r in rows}) == 4
+    assert all(not r["task"] and not r["analysis"]["reply"] for r in rows if r["folder"] == "SENT")
+    assert c.get("/api/me").json()["accounts"][0]["unread"] == 2
+    stand["folders"] = b'* LIST (\\All) "/" "All Mail"\r\n'
+    assert c.post(url, json=dict(data, folder="ARCHIVE")).is_success
+    assert worker.tick()
+    assert c.get("/api/me").json()["accounts"][0]["folders"] == {
+        "SENT": "missing",
+        "ARCHIVE": "missing",
+    }
+    assert len(c.get("/api/mail/" + box).json()) == 4
+    assert c.post(url, json=dict(data, enabled=False)).is_success
+    assert worker.tick()
+    assert c.get("/api/me").json()["accounts"][0]["folders"]["SENT"] == "off"
+
+
+def test_imap_to_draft(stand, register, monkeypatch):
+    import json
+
+    from backend import intelligence
+
+    c = register[0]()
+    demo = c.post("/api/accounts", json={"demo": True}).json()
+    account = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    assert worker.tick()
+    source = c.get("/api/mail/" + account).json()[0]
+    assert source["task"] == "предложено"
+    assert not any(m["id"] == source["id"] for m in c.get("/api/mail/" + demo).json())
+    monkeypatch.setenv("AI_BASE", "https://fixture.invalid/v1")
+    monkeypatch.setenv("AI_MODEL", "synthetic")
+    calls = []
+    result = {
+        "summary": "Отправитель просит проверить документ.",
+        "quote": "Проверьте документ.",
+        "reply": "Какой раздел проверить?",
+    }
+
+    def respond(url, **kwargs):
+        calls.append(kwargs["json"])
+        return intelligence.httpx.Response(
+            200,
+            request=intelligence.httpx.Request("POST", url),
+            json={"choices": [{"message": {"content": json.dumps(result)}}]},
+        )
+
+    monkeypatch.setattr(intelligence.httpx, "post", respond)
+    prompt = intelligence.provider() | dict(style="Уточнение", instructions="", consent=True)
+    response = c.post("/api/infer/" + source["id"], json=prompt)
+    assert response.json()["reply"] == result["reply"]
+    assert json.loads(calls[0]["messages"][1]["content"])["body"] == source["body"]
+    assert c.post(
+        "/api/message/" + source["id"], json={"task": "принято", "draft": result["reply"]}
+    ).is_success
+    c.post("/api/logout")
+    assert c.post(
+        "/api/auth",
+        json=dict(action="login", email="one@example.org", password="synthetic-testing"),
+    ).is_success
+    saved = next(m for m in c.get("/api/mail/" + account).json() if m["id"] == source["id"])
+    assert saved["analysis"]["ai"]["quote"] in saved["body"]
+    assert saved["draft"] == result["reply"] and saved["task"] == "принято"
+    assert len(calls) == 1
+    stand.update(ids=[], outside=[1, 2])
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    assert worker.tick()
+    retained = c.get("/api/mail/" + account).json()
+    assert len(retained) == 1 and retained[0]["draft"] == result["reply"]
+    stand["outside"] = []
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    assert worker.tick()
+    assert c.get("/api/mail/" + account).json() == []
+
+
+def test_read_attachment_rechecks_source(stand, register, monkeypatch):
+    from backend import sandbox
+    from backend.documents import extract
+
+    msg = EmailMessage()
+    msg.set_content("План во вложении.")
+    msg.add_attachment(
+        "План встречи".encode(), maintype="text", subtype="plain", filename="план.txt"
+    )
+    stand.update(ids=[1], message=msg.as_bytes())
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    assert worker.tick()
+    mid = c.get("/api/mail/" + box).json()[0]["id"]
+    path = "/api/documents/" + mid
+    monkeypatch.setattr(sandbox, "request", extract)
+    assert c.post(path + "/0").is_success
+    assert c.get(path).json()[0]["text"] == "План встречи"
+    assert stand["reads"] == 2
+    assert c.post(path + "/0").is_success and stand["reads"] == 2
+    c.post(path + "/0/remove")
+    stand["epoch"] += 1
+    assert c.post(path + "/0").status_code == 409
+    assert c.get(path).json() == [] and stand["reads"] == 2

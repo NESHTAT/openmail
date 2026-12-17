@@ -1,0 +1,48 @@
+name: Publish OpenMail demo
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'NESHTAT/openmail' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci --ignore-scripts
+      - name: Build static demo with a download link only after release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENMAIL_PAGES_URL: ${{ vars.OPENMAIL_PAGES_URL }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and (.assets | length > 0))] | length')
+          args=()
+          if (( count > 0 )); then args+=(--released); fi
+          python3 scripts/site.py --repository "$GITHUB_REPOSITORY" "${args[@]}"
+      - name: Scan public output
+        run: docker run --rm --network none -v "$PWD/site/dist:/src:ro" ghcr.io/gitleaks/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 dir --redact /src
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

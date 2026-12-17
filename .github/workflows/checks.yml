@@ -1,0 +1,39 @@
+name: local-qualification
+on: [push, pull_request, workflow_call]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Scan source for secrets
+        run: docker run --rm --network none -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 dir --redact /src
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --frozen
+      - run: uv run ruff check backend tests scripts migrations
+      - run: uv run pytest -q
+      - run: uv run python -m scripts.evaluate
+      - run: npm --prefix web ci
+      - run: python3 scripts/configure.py
+      - name: Use a clean Docker configuration for public images
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/openmail-docker"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/openmail-docker" >> "$GITHUB_ENV"
+      - run: docker compose up -d --build --wait --wait-timeout 120
+        env:
+          IMAP_HOSTS: imap.gmail.com,outlook.office365.com
+      - run: docker compose exec -T api alembic check
+      - run: uv run python -m scripts.check_parser
+      - run: npx playwright install --with-deps chromium --only-shell
+        working-directory: web
+      - run: python3 scripts/site.py
+      - run: npm --prefix web test
+      - if: always()
+        run: docker compose down

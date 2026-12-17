@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenMail — Почта без суеты</title>
+    <meta property="og:title" content="OpenMail × НЕШТАТ — Почта без суеты" />
+    <meta property="og:image" content="{{SITE_URL}}/openmail.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta
+      name="description"
+      content="Личный почтовый помощник с открытым кодом. Письма, задачи и черновики на вашем сервере."
+    />
+    <link rel="icon" href="mark.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="stylesheet" href="brand.css" />
+    <link rel="stylesheet" href="site.css" />
+    <script defer src="site.js"></script>
+  </head>
+  <body id="top">
+    <header>
+      <div class="mail-brand">
+        <a class="mail-logo" href="#top" aria-label="OpenMail"></a>
+        <i aria-hidden="true">×</i>
+        <a class="partner" href="https://neshtat.ru/ru/" target="_blank" rel="noopener noreferrer" aria-label="НЕШТАТ"></a>
+      </div>
+      <nav id="links" aria-label="О проекте">
+        <a href="#features">Возможности</a>
+        <a href="#tour">Интерфейс</a>
+        <a href="#install">Установка</a>
+        <a href="#questions">Вопросы</a>
+      </nav>
+      <button id="theme" aria-label="Ночная тема" aria-pressed="false">
+        <span></span>
+      </button>
+      <a
+        class="github"
+        href="https://github.com/"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 3.86c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+          /></svg
+        >GitHub
+      </a>
+      <button
+        id="menu"
+        aria-label="Меню сайта"
+        aria-expanded="false"
+        aria-controls="links"
+      >
+        ☰
+      </button>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="copy">
+          <div class="tag"><b>Open source</b> На вашем сервере</div>
+          <h1>Личный помощник<br /><span>для вашей почты</span></h1>
+          <p>
+            Соберите письма из разных ящиков.<br />Пиксель подскажет, кому пора ответить.
+          </p>
+          <div class="actions">
+            <a class="cta" href="#install">Установить</a>
+            <a href="#example">Попробовать пример</a>
+          </div>
+        </div>
+        <div class="arc" aria-hidden="true">
+          <img src="arc.webp" width="1600" height="1600" alt="" />
+          <canvas></canvas>
+        </div>
+      </section>
+      <div class="stripe"></div>
+      <section class="formats" aria-label="Поддерживаемые форматы вложений">
+        <span>Поиск во вложениях на сервере</span>
+        <div>
+          <b
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linejoin="round"
+                d="M12 21C16 14 20 3 16 3C11 3 16 15 23 19C31 24 32 17 25 17C18 17 3 22 3 27C3 31 8 29 12 21Z"
+              /></svg
+            >PDF</b
+          >
+          <b
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <path
+                d="M10 3H29Q31 3 31 5V9H21V5H10ZM21 11H31V15H21ZM21 17H31V21H21ZM21 23H31V27Q31 29 29 29H10V27H21Z"
+              />
+              <rect y="6.5" width="19" height="19" rx="2" />
+              <path
+                class="cut"
+                d="M2.4 10.5H5L6.7 18.5L8.4 10.5H10.7L12.5 18.5L14.1 10.5H16.6L13.8 21.5H11.2L9.5 14L7.8 21.5H5.2Z"
+              /></svg
+            >DOCX</b
+          >
+          <b
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <path
+                d="M10 3H19V5H10ZM21 3H29Q31 3 31 5V10H21ZM21 12H31V19H21ZM21 21H31V27Q31 29 29 29H21ZM10 27H19V29H10Z"
+              />
+              <rect y="6.5" width="19" height="19" rx="2" />
+              <path
+                class="cut"
+                d="M4 10.5H7.2L9.5 14.3L11.8 10.5H15L11.1 16L15 21.5H11.8L9.5 17.6L7.2 21.5H4L7.9 16Z"
+              /></svg
+            >XLSX</b
+          >
+          <b
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <path
+                d="M5 4H27Q30 4 30 7V25Q30 28 27 28H5Q2 28 2 25V7Q2 4 5 4Z"
+              />
+              <path
+                class="cut"
+                d="M5 11H10V16H5ZM13 11H19V16H13ZM22 11H27V16H22ZM5 19H10V25H5ZM13 19H19V25H13ZM22 19H27V25H22Z"
+              /></svg
+            >CSV</b
+          >
+          <b
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <rect x="4" y="5" width="24" height="25" rx="3" />
+              <path
+                class="cut"
+                d="M8 12H24V14H8ZM8 17H24V19H8ZM8 22H19V24H8Z"
+              />
+              <path
+                stroke="currentColor"
+                stroke-width="3"
+                stroke-linecap="round"
+                d="M10 2V6M16 2V6M22 2V6"
+              /></svg
+            >TXT</b
+          >
+          <b
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <rect x="2" y="4" width="28" height="24" rx="4" />
+              <circle class="cut" cx="10" cy="11" r="3" />
+              <path class="cut" d="M5 24l7-8 4 4 6-9 5 7v6Z" /></svg
+            >PNG</b
+          >
+          <b title="JPG / JPEG"
+            ><svg viewBox="0 0 32 32" aria-hidden="true">
+              <path
+                d="M5 8h4l3-4h8l3 4h4a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V12a4 4 0 0 1 4-4"
+              />
+              <circle class="cut" cx="16" cy="18" r="7" />
+              <circle cx="16" cy="18" r="4.5" /></svg
+            >JPG</b
+          >
+        </div>
+      </section>
+      <section id="features">
+        <div class="intro">
+          <h2>От входящего письма<br /><span>до готового ответа</span></h2>
+        </div>
+        <div class="cards">
+          <article>
+            <div class="tag">Входящие</div>
+            <div class="print"><img src="layers.webp" alt="" /></div>
+            <h3>Что требует внимания?</h3>
+            <p>Оставьте в списке только письма, на которые нужно ответить.</p>
+          </article>
+          <article>
+            <div class="tag">Задачи</div>
+            <div class="print"><img src="sphere.webp" alt="" /></div>
+            <h3>О чём договорились?</h3>
+            <p>Сохраните поручение вместе со сроком и цитатой из письма.</p>
+          </article>
+          <article>
+            <div class="tag">Черновики</div>
+            <div class="print"><img src="loop.webp" alt="" /></div>
+            <h3>Как ответить?</h3>
+            <p>Отредактируйте черновик и скопируйте его в почтовый клиент.</p>
+          </article>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <a href="LICENSE">Open source · Apache 2.0</a>
+    </footer>
+    <dialog id="example" aria-label="Пример">
+      <h2>Пример письма</h2>
+      <div class="tabs" id="examples" aria-label="Примеры писем">
+        <button aria-pressed="true">Макеты</button
+        ><button aria-pressed="false">Счёт</button
+        ><button aria-pressed="false">Встреча</button>
+      </div>
+      <div id="letter" aria-live="polite">
+        <h3 id="subject">Макеты для проекта «Орбита»</h3>
+        <small id="sender">Анна Мирова</small>
+        <p>
+          <span id="intro">Обновила первый экран и навигацию.</span>
+          <mark id="quote">Проверьте макеты до пятницы.</mark>
+        </p>
+        <label class="task"
+          ><input type="checkbox" id="done" /><span id="task"
+            >Проверить макеты до пятницы</span
+          ></label
+        >
+      </div>
+      <label for="draft">Черновик ответа</label>
+      <textarea rows="3" id="draft">
+Анна, спасибо! Вернусь с ответом до пятницы.</textarea>
+      <button class="copy-button" id="copy">Скопировать ответ</button>
+    </dialog>
+    <dialog id="tour" aria-label="Интерфейс">
+      <h2>Интерфейс</h2>
+      <div class="tabs" id="screens" aria-label="Варианты интерфейса">
+        <button aria-pressed="true">Светлый</button
+        ><button aria-pressed="false">Тёмный</button
+        ><button aria-pressed="false">Мобильный</button>
+      </div>
+      <div id="preview">
+        <img src="workspace.png" loading="lazy" alt="Входящие" />
+        <img src="workspace-dark.png" loading="lazy" hidden alt="Тёмная тема" />
+        <div hidden>
+          <img loading="lazy" src="mobile.png" alt="Входящие на телефоне" /><img
+            loading="lazy"
+            src="mobile-reader.png"
+            alt="Чтение письма на телефоне"
+          />
+        </div>
+      </div>
+    </dialog>
+    <dialog id="install" aria-label="Установка">
+      <h2>Установка</h2>
+      <strong id="release">Приложение готовится к выпуску</strong>
+      <p>
+        Уже есть архив? Распакуйте его и запустите <strong>OpenMail</strong>.
+        В браузере создайте локальный аккаунт.
+      </p>
+      <p>Выберите «Открыть демонстрацию», чтобы попробовать Пикселя без доступа к вашей почте.</p>
+    </dialog>
+    <dialog id="questions" aria-label="Вопросы">
+      <h2>Вопросы</h2>
+      <details>
+        <summary>Как подключить почту?</summary>
+        <p>
+          Нажмите «Добавить ящик» и введите адрес. Для Mail.ru и Яндекса нужен
+          пароль приложения. Для Gmail можно выбрать пароль приложения или вход
+          через Google, для Outlook — вход через Microsoft. Если OAuth ещё не
+          настроен, OpenMail покажет, какие параметры нужны.
+        </p>
+      </details>
+      <details>
+        <summary>Где хранятся письма?</summary>
+        <p>
+          На компьютере, где вы запустили OpenMail, или на вашем сервере.
+          В «Настройки → Данные» можно скачать копию или удалить аккаунт.
+        </p>
+      </details>
+      <details>
+        <summary>Нужен ли ключ AI?</summary>
+        <p>
+          Нет. Сводка и поиск работают локально. Если подключите облачную модель,
+          Пиксель спросит разрешение перед отправкой ей письма.
+        </p>
+      </details>
+      <details>
+        <summary>Кто отправляет ответы?</summary>
+        <p>Вы. OpenMail готовит черновики и не отправляет письма.</p>
+      </details>
+      <div class="links">
+        <a href="ARCHITECTURE.md">Архитектура ↗</a
+        ><a href="SECURITY_MODEL.md">Безопасность ↗</a>
+      </div>
+    </dialog>
+  </body>
+</html>

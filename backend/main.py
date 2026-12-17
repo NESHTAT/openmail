@@ -1,0 +1,451 @@
+import os
+import secrets
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .agent import chat, mailbox_report
+from .attachments import DEMO_NAME, DEMO_SCAN
+from .attachments import router as attachment_router
+from .auth import cipher, now, router, throttle, user
+from .connector import PROVIDERS, hosts, suggested_host
+from .db import accounts as a
+from .db import documents, engine
+from .db import messages as m
+from .followups import annotate
+from .intelligence import categories, converse, infer
+from .mail_oauth import options as oauth_options
+from .mail_oauth import router as oauth_router
+from .memory import entries
+from .memory import router as memory_router
+from .models import active, credential
+from .models import router as models_router
+from .worker import record
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(router)
+app.include_router(attachment_router)
+app.include_router(memory_router)
+app.include_router(models_router)
+app.include_router(oauth_router)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=os.getenv("OPENMAIL_HOSTS", "127.0.0.1,localhost").split(","),
+)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    return JSONResponse({"detail": "Проверьте поля формы"}, 422)
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    if request.method != "GET" and (
+        request.headers.get("x-openmail") != "1"
+        or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+    ):
+        return JSONResponse({}, 403)
+    if request.method == "POST":
+        length = request.headers.get("content-length", "")
+        if not length.isdecimal() or len(length) > 6 or int(length) > 100000:
+            return JSONResponse({"detail": "Слишком большой запрос"}, 413)
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        print('{"event":"request_failed","type":"' + type(exc).__name__ + '"}', flush=True)
+        return JSONResponse({"detail": "Ошибка сервера"}, 500)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.get("/api/health")
+def health():
+    with engine.connect() as c:
+        c.execute(select(a.c.id).limit(0))
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(u=Depends(user)):
+    with engine.connect() as c:
+        rows = c.execute(
+            select(
+                a.c.id,
+                a.c.host,
+                a.c.login,
+                a.c.state,
+                a.c.days,
+                a.c.last_sync,
+                a.c.oauth,
+                a.c.folders,
+                select(func.count())
+                .select_from(m)
+                .where(m.c.account == a.c.id, m.c.folder == "INBOX", m.c.unread == 1)
+                .scalar_subquery()
+                .label("unread"),
+            )
+            .where(a.c.owner == u.id)
+            .order_by(a.c.id)
+        )
+        return dict(
+            email=u.email,
+            accounts=[dict(r) for r in rows.mappings()],
+            hosts=hosts(),
+            providers=PROVIDERS,
+            oauth=oauth_options(),
+            ai=active(c, u.id),
+            categories=categories,
+        )
+
+
+class Account(BaseModel):
+    host: str = ""
+    login: str = Field(default="", max_length=254, pattern=r"^[^\x00-\x1f]*$")
+    password: str = Field(default="", max_length=512, pattern=r"^[^\x00-\x1f]*$")
+    days: Literal[7, 30, 90] = 7
+    demo: bool = False
+
+
+@app.post("/api/accounts")
+def add(b: Account, request: Request, u=Depends(user)):
+    throttle(request, u.email, "connect")
+    if b.demo:
+        b = Account(demo=True, login="Демонстрация")
+    else:
+        b.login = b.login.strip()
+        suggested = suggested_host(b.login)
+        if suggested and b.host and b.host != suggested:
+            raise HTTPException(400, "Сервер IMAP не соответствует адресу почты")
+        b.host = b.host or suggested or ""
+        if b.host == "outlook.office365.com":
+            raise HTTPException(400, "Используйте вход через Microsoft")
+        if b.host not in hosts() or not b.login or not b.password:
+            raise HTTPException(400, "Проверьте параметры IMAP и список разрешённых серверов")
+    id = secrets.token_hex(16)
+    with engine.begin() as c:
+        if c.scalar(
+            select(a.c.id).where(a.c.owner == u.id, a.c.host == b.host, a.c.login == b.login)
+        ):
+            raise HTTPException(409, "Уже подключено")
+        c.execute(
+            a.insert().values(
+                id=id,
+                owner=u.id,
+                login=b.login,
+                host=b.host,
+                secret=cipher.encrypt(b.password.encode()).decode(),
+                days=b.days,
+                state="Демо" if b.demo else "В очереди",
+                due=now(),
+                errors=0,
+            )
+        )
+        if b.demo:
+            for i, (sender, subject, body) in enumerate(
+                [
+                    (
+                        "Анна Мирова",
+                        "Макеты для проекта «Орбита»",
+                        "Обновила первый экран и навигацию. Проверьте макеты до пятницы. Пришлите комментарии к навигации. Какой вариант оставим?",
+                    ),
+                    (
+                        "Илья Левин",
+                        "Счёт за печать",
+                        "Важно: типография обновила счёт. Пришлите реквизиты для оплаты.",
+                    ),
+                    (
+                        "Нина Белова",
+                        "Встреча команды",
+                        "Перенесли встречу на четверг. Повестка остаётся прежней.",
+                    ),
+                ]
+            ):
+                c.execute(
+                    m.insert().values(
+                        **record(
+                            id,
+                            "1",
+                            i + 1,
+                            i < 2,
+                            dict(
+                                sender=sender,
+                                subject=subject,
+                                body=body,
+                                recipients="demo@example.org",
+                                received=now() - 60 - i * 3700,
+                                thread=str(i),
+                                files=[DEMO_NAME, DEMO_SCAN] if i == 0 else [],
+                            ),
+                        )
+                    )
+                )
+    return id
+
+
+def account(c, id, u):
+    row = c.execute(select(a).where(a.c.id == id, a.c.owner == u.id)).first()
+    if not row:
+        raise HTTPException(404)
+    return row
+
+
+class Exchange(BaseModel):
+    question: str = Field(max_length=2000)
+    reply: str = Field(max_length=4000)
+
+
+class ChatModel(BaseModel):
+    connection: str = "server"
+    base: str
+    model: str
+    consent: Literal[True]
+    history: list[Exchange] = Field(default_factory=list, max_length=4)
+
+
+class Question(BaseModel):
+    timezone_minutes: int = Field(default=0, ge=-720, le=840)
+    offset: int = Field(default=0, ge=0, le=1000000)
+    question: str = Field(min_length=1, max_length=2000)
+    current: str | None = None
+    previous: list[str] = Field(default_factory=list, max_length=10)
+    ai: ChatModel | None = None
+
+
+@app.post("/api/agent/{id}")
+def agent(id: str, b: Question, request: Request, u=Depends(user)):
+    with engine.connect() as c:
+        account(c, id, u)
+        if not b.ai:
+            return chat(
+                c, u.id, id, b.question, b.current, b.previous, b.offset, b.timezone_minutes
+            )
+        if not b.current:
+            local = mailbox_report(c, u.id, id, b.question, b.offset, b.timezone_minutes)
+            if local:
+                return local | {"localReport": True}
+        key = credential(c, u.id, b.ai)
+        row = None
+        if b.current:
+            row = c.execute(select(m).where(m.c.account == id, m.c.id == b.current)).first()
+            if not row:
+                raise HTTPException(404, "Письмо недоступно")
+    throttle(request, u.email, "infer")
+    try:
+        reply = converse(b.ai, b.question, row, key)
+    except Exception:
+        raise HTTPException(503, "Модель не ответила. Попробуйте позже.") from None
+    return {"reply": reply, "sources": []}
+
+
+@app.get("/api/export")
+def export(u=Depends(user)):
+    with engine.connect() as c:
+        boxes = c.execute(
+            select(a.c.id, a.c.host, a.c.login, a.c.days).where(a.c.owner == u.id)
+        ).mappings()
+        data = [dict(b) for b in boxes]
+        for box in data:
+            rows = c.execute(select(m).join(a).where(a.c.owner == u.id, m.c.account == box["id"]))
+            box["messages"] = [dict(r) for r in rows.mappings()]
+            docs = c.execute(
+                select(documents)
+                .select_from(documents.join(m).join(a))
+                .where(a.c.owner == u.id, m.c.account == box["id"])
+            )
+            box["documents"] = [dict(r) for r in docs.mappings()]
+            box["memory"] = [dict(r) for r in c.execute(entries(u.id, box["id"])).mappings()]
+    return JSONResponse(
+        {"email": u.email, "accounts": data},
+        headers={"Content-Disposition": "attachment; filename=openmail.json"},
+    )
+
+
+class Credential(BaseModel):
+    password: str = Field(min_length=1, max_length=512, pattern=r"^[^\x00-\x1f]+$")
+
+
+@app.post("/api/credential/{id}")
+def renew(id: str, b: Credential, request: Request, u=Depends(user)):
+    throttle(request, u.email, "connect")
+    with engine.begin() as c:
+        row = account(c, id, u)
+        if not row.host or row.oauth:
+            raise HTTPException(400)
+        c.execute(
+            a.update()
+            .where(a.c.id == id, a.c.owner == u.id)
+            .values(
+                secret=cipher.encrypt(b.password.encode()).decode(),
+                lease=None,
+                errors=0,
+                due=now(),
+                state="В очереди",
+            )
+        )
+
+
+@app.post("/api/accounts/{id}/{action}")
+def manage(id: str, action: Literal["sync", "delete"], request: Request, u=Depends(user)):
+    if action == "sync":
+        throttle(request, u.email, "sync")
+    with engine.begin() as c:
+        row = account(c, id, u)
+        if action == "delete":
+            c.execute(a.delete().where(a.c.id == id))
+        elif (
+            row.host and row.due is not None and not row.lease and (row.last_sync or 0) < now() - 30
+        ):
+            c.execute(
+                a.update()
+                .where(a.c.id == id, a.c.lease.is_(None))
+                .values(due=now(), state="В очереди")
+            )
+
+
+class FolderSync(BaseModel):
+    folder: Literal["SENT", "ARCHIVE", "JUNK", "TRASH"]
+    enabled: bool
+
+
+@app.post("/api/folders/{id}")
+def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
+    throttle(request, u.email, "folders")
+    with engine.begin() as c:
+        row = c.execute(select(a).where(a.c.id == id, a.c.owner == u.id).with_for_update()).first()
+        if not row:
+            raise HTTPException(404)
+        folders = dict(row.folders or {})
+        if not row.host:
+            if b.enabled and not c.scalar(
+                select(m.c.id).where(m.c.account == id, m.c.folder == b.folder).limit(1)
+            ):
+                sender, subject, body = {
+                    "SENT": (
+                        "Я",
+                        "Re: Макеты для проекта «Орбита»",
+                        "Спасибо, Анна! Оставим второй вариант. Комментарии пришлю в четверг. Сможете прислать исходники?",
+                    ),
+                    "ARCHIVE": ("Студия", "Итоги встречи", "Согласованы этапы запуска проекта."),
+                    "JUNK": (
+                        "Рассылка",
+                        "Специальное предложение",
+                        "Пример нежелательной рассылки.",
+                    ),
+                    "TRASH": ("Календарь", "Встреча отменена", "Старое приглашение на встречу."),
+                }[b.folder]
+                item = dict(
+                    sender=sender,
+                    subject=subject,
+                    body=body,
+                    files=[],
+                    received=now(),
+                    recipients="Анна Мирова" if b.folder == "SENT" else "demo@example.org",
+                    thread="0" if b.folder == "SENT" else b.folder,
+                )
+                c.execute(m.insert().values(**record(id, "1", 1, False, item, b.folder)))
+            folders[b.folder] = "ready" if b.enabled else "off"
+            c.execute(a.update().where(a.c.id == id).values(folders=folders))
+            return
+        if row.due is None:
+            raise HTTPException(409, "Сначала восстановите доступ к ящику")
+        folders[b.folder] = "pending" if b.enabled else "off"
+        c.execute(
+            a.update()
+            .where(a.c.id == id, a.c.owner == u.id)
+            .values(folders=folders, lease=None, due=now(), state="В очереди")
+        )
+
+
+@app.get("/api/mail/{id}")
+def mail(id: str, u=Depends(user)):
+    with engine.connect() as c:
+        account(c, id, u)
+        rows = [
+            dict(r)
+            for r in c.execute(
+                select(m).where(m.c.account == id).order_by(m.c.received.desc(), m.c.id)
+            ).mappings()
+        ]
+        return annotate(rows, c.execute(entries(u.id, id)))
+
+
+def source(c, id, u):
+    row = c.execute(select(m).join(a).where(m.c.id == id, a.c.owner == u.id)).first()
+    if not row:
+        raise HTTPException(404)
+    return row
+
+
+class Edit(BaseModel):
+    task: Literal["принято", "отклонено", "выполнено", "отменено"] | None = None
+    draft: str | None = Field(default=None, max_length=12000)
+    category: str | None = None
+
+
+@app.post("/api/message/{id}")
+def edit(id: str, b: Edit, u=Depends(user)):
+    with engine.begin() as c:
+        row = source(c, id, u)
+        changes = b.model_dump(exclude_none=True)
+        if not changes or (b.category is not None and b.category not in categories):
+            raise HTTPException(400)
+        if b.task and b.task not in {
+            "предложено": ["принято", "отклонено"],
+            "принято": ["выполнено", "отменено"],
+        }.get(row.task, []):
+            raise HTTPException(409)
+        result = c.execute(m.update().where(m.c.id == id, m.c.task == row.task).values(**changes))
+        if not result.rowcount:
+            raise HTTPException(409)
+
+
+class Prompt(BaseModel):
+    connection: str = "server"
+    base: str
+    model: str
+    style: str = Field(max_length=80)
+    instructions: str = Field(max_length=500)
+    consent: Literal[True]
+
+
+@app.post("/api/infer/{id}")
+def generate(id: str, b: Prompt, request: Request, u=Depends(user)):
+    with engine.connect() as c:
+        row = source(c, id, u)
+        key = credential(c, u.id, b)
+    throttle(request, u.email, "infer")
+    try:
+        result = infer(row, b.style, b.instructions, dict(base=b.base, model=b.model), key)
+    except Exception:
+        raise HTTPException(503, "Модель недоступна или цитата не подтверждена") from None
+    with engine.begin() as c:
+        source(c, id, u)
+        c.execute(m.update().where(m.c.id == id).values(analysis=row.analysis | {"ai": result}))
+    return result
+
+
+if Path("web/dist").exists():
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/oauth/google", include_in_schema=False)
+    @app.get("/oauth/microsoft", include_in_schema=False)
+    @app.get("/app", include_in_schema=False)
+    @app.get("/login", include_in_schema=False)
+    @app.get("/register", include_in_schema=False)
+    def application():
+        return FileResponse("web/dist/index.html")
+
+    app.mount("/app", StaticFiles(directory="web/dist", html=True))

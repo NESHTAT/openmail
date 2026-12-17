@@ -1,0 +1,41 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/openmail-dark.svg">
+  <img src="web/public/openmail.svg" width="240" alt="OpenMail">
+</picture>
+
+### Вся почта в одной ленте
+
+**[Попробовать в браузере](https://neshtat.github.io/openmail/)** · **[Скачать приложение](https://github.com/NESHTAT/openmail/releases)** · [Руководство](docs/GUIDE.md)
+
+</div>
+
+OpenMail объединяет несколько ящиков на вашем компьютере или сервере. **Пиксель** покажет, кому пора ответить, найдёт ваши обещания и поможет составить черновик.
+
+![OpenMail: входящие, переписка и поручение из письма](docs/folders.png)
+
+## Первый запуск
+
+1. [Скачайте ZIP для своей системы](https://github.com/NESHTAT/openmail/releases), распакуйте его и запустите **OpenMail**. Откроется браузер.
+2. Создайте локальный аккаунт и нажмите **«Открыть демонстрацию»**. Подключать почту или модель не нужно.
+3. Нажмите на голубя и спросите **«Кому я не ответил?»**. Откройте письмо прямо из ответа.
+
+<details>
+<summary><b>Нет архива? Запустить из исходников</b></summary>
+
+Понадобятся [uv](https://docs.astral.sh/uv/) и [Node.js 22](https://nodejs.org/). В корне проекта выполните:
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+uv run --locked python -m scripts.local
+```
+
+Откройте [OpenMail](http://127.0.0.1:18080/app). Для остановки нажмите Ctrl+C.
+
+</details>
+
+**Версия 0.1 alpha.** Письма хранятся на вашем компьютере или сервере. OpenMail читает почту и сохраняет черновики. Ответ вы отправляете сами. Перед передачей письма облачной модели Пиксель спросит разрешение.
+
+[Подключить почту](docs/GUIDE.md#подключение-почты) · [Планы](docs/ROADMAP.md) · [Безопасность](SECURITY.md) · [Разработка](CONTRIBUTING.md) · [Apache 2.0](LICENSE) · [НЕШТАТ](https://github.com/NESHTAT)

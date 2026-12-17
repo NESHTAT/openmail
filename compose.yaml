@@ -1,0 +1,81 @@
+name: openmail
+x-runtime: &runtime
+  image: ${COMPOSE_PROJECT_NAME:-openmail}:local
+  build: .
+  environment: &runtime-env
+    DATABASE_URL: postgresql+psycopg://openmail:${POSTGRES_PASSWORD:?run configure}@db/openmail
+    OTP_SMTP_HOST: ${OTP_SMTP_HOST:-}
+    OTP_SMTP_FROM: ${OTP_SMTP_FROM:-}
+    OTP_SMTP_LOGIN: ${OTP_SMTP_LOGIN:-}
+    OTP_SMTP_PASSWORD: ${OTP_SMTP_PASSWORD:-}
+    OPENMAIL_KEY: ${OPENMAIL_KEY:?run configure}
+    OPENMAIL_HTTPS: ${OPENMAIL_HTTPS:-0}
+    OPENMAIL_HOSTS: ${OPENMAIL_HOSTS:-127.0.0.1,localhost}
+    IMAP_HOSTS: ${IMAP_HOSTS:-}
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+  restart: unless-stopped
+services:
+  db:
+    restart: unless-stopped
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: openmail
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","openmail"]
+      interval: 3s
+      retries: 20
+  migrate:
+    <<: *runtime
+    depends_on:
+      db: {condition: service_healthy}
+    command: alembic upgrade head
+    restart: "no"
+  api:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      AI_BASE: ${AI_BASE:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_KEY: ${AI_KEY:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+      MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+    volumes: [parser-socket:/run/openmail:ro]
+    ports: ["127.0.0.1:${OPENMAIL_PORT:-18080}:8000"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+  worker:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      OPENMAIL_HEARTBEAT: /tmp/heartbeat
+    command: python -m backend.worker
+    healthcheck:
+      test: ["CMD","python","-c","import os,time; assert time.time()-os.stat('/tmp/heartbeat').st_mtime < 210"]
+      interval: 15s
+  parser:
+    image: ${COMPOSE_PROJECT_NAME:-openmail}-parser:local
+    build:
+      context: .
+      target: parser
+    command: python -B -m backend.sandbox
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpus: 1
+    pids_limit: 12
+    restart: unless-stopped
+    volumes: [parser-socket:/run/openmail]
+    healthcheck:
+      test: ["CMD","python","-B","-c","import socket; socket.socket(socket.AF_UNIX).connect('/run/openmail/document.sock')"]
+      interval: 10s
+volumes:
+  data:
+  parser-socket:

@@ -1,0 +1,1711 @@
+import { useState, useEffect, useRef } from "react";
+import { api, client, fields, useAction } from "./client";
+import { Memory, Remember, Deadlines } from "./memory";
+import { Auth, Brand } from "./auth";
+import { Sidebar, sectionLabel } from "./sidebar";
+import { Settings } from "./settings";
+import { Chat } from "./chat";
+import { Collecting, Courier, Pixels } from "./courier";
+import { CategoryPicker } from "./category-picker";
+import { createRoot } from "react-dom/client";
+import {
+  QueryClientProvider,
+  useQuery,
+  useQueries,
+} from "@tanstack/react-query";
+import { MotionConfig, motion } from "motion/react";
+import {
+  Inbox,
+  FilePenLine,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  FileType,
+  Paperclip,
+  Search,
+  RefreshCw,
+  Sparkles,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  ArrowLeft,
+  ListFilter,
+  X,
+  Mail,
+  Plus,
+  MessageSquareText,
+  Tag,
+  CircleCheck,
+  PanelRight,
+} from "lucide-react";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/manrope";
+import "./style.css";
+import "./auth.css";
+import "./workspace.css";
+import "./sidebar.css";
+
+type Account = {
+  folders?: Record<string, string>;
+  unread: number;
+  oauth?: string;
+  id: string;
+  host: string;
+  login: string;
+  state: string;
+  days: number;
+  last_sync: number;
+};
+export type Me = {
+  email: string;
+  accounts: Account[];
+  hosts: string[];
+  providers: Record<string, string[]>;
+  oauth: Record<string, { host: string; configured: boolean }>;
+  categories: string[];
+  ai: {
+    base: string;
+    model: string;
+    connection: string;
+    local?: boolean;
+    chatConsent?: boolean;
+  };
+};
+type Message = {
+  account: string;
+  folder: string;
+  id: string;
+  sender: string;
+  subject: string;
+  recipients: string;
+  body: string;
+  thread: string;
+  received: number;
+  files: string[];
+  category: string;
+  task: string;
+  draft: string;
+  unread: number;
+  analysis: {
+    promises?: string[];
+    waiting?: string;
+    waitingFor?: string;
+    category: string;
+    summary: string;
+    task: string;
+    requests?: string[];
+    important: boolean;
+    reply: boolean;
+    ai?: { model: string; summary: string; quote: string; reply: string };
+  };
+};
+document.documentElement.dataset.theme = localStorage.theme || "system";
+const passwordPages: Record<string, string> = {
+  "imap.mail.ru": "https://account.mail.ru/user/2-step-auth/passwords/",
+  "imap.gmail.com": "https://myaccount.google.com/apppasswords",
+  "imap.yandex.ru": "https://id.yandex.ru/security/app-passwords",
+};
+async function authorize(data: Record<string, unknown>) {
+  const { url } = await api("oauth/start", data);
+  location.assign(url);
+}
+
+function OAuthReturn() {
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const provider = location.pathname.split("/").pop();
+    history.replaceState(null, "", "/app");
+    api("oauth/finish", {
+      provider,
+      state: params.get("state"),
+      code: params.get("code") || "",
+    })
+      .then((id) => location.replace("/app?mailbox=" + encodeURIComponent(id)))
+      .catch((e) => setError(e.message || "Не удалось завершить подключение"));
+  }, []);
+  return (
+    <div className="boot">
+      {error ? (
+        <div className="card">
+          <h2>Почта не подключена</h2>
+          <p role="alert">{error}</p>
+          <a href="/app?connect">Вернуться к подключению</a>
+        </div>
+      ) : (
+        <Collecting label="Проверяю доступ к входящим" />
+      )}
+    </div>
+  );
+}
+
+function Connect({
+  me,
+  choose,
+  section,
+}: {
+  me: Me;
+  choose: (id: string) => void;
+  section?: string;
+}) {
+  const { run, busy } = useAction();
+  const add = (b: unknown) =>
+    run(async () => {
+      const id = await api("accounts", b);
+      await client.invalidateQueries({ queryKey: ["me"] });
+      choose(id);
+    });
+  const demo = me.accounts.find((a) => !a.host);
+  const [login, setLogin] = useState("");
+  const [manual, setManual] = useState("");
+  const [days, setDays] = useState("7");
+  const [viaOAuth, setOAuth] = useState<boolean>();
+  const [issue, setIssue] = useState("");
+  const [authorizing, wait] = useState(false);
+  const domain = login
+    .trim()
+    .toLowerCase()
+    .match(/^[^@]+@([^@]+)$/)?.[1];
+  const suggested = Object.keys(me.providers).find(
+    (host) => domain && me.providers[host].includes(domain),
+  );
+  const host = suggested || manual;
+  const allowed = me.hosts.includes(host);
+  const service = Object.keys(me.oauth).find(
+    (name) => me.oauth[name].host === host,
+  );
+  const config = service ? me.oauth[service] : undefined;
+  const external =
+    service && (service === "microsoft" || (viaOAuth ?? config?.configured));
+  const label = service === "google" ? "Google" : "Microsoft";
+  return (
+    <section className="center">
+      <div>
+        <div className="badge">
+          <Inbox /> {section ? sectionLabel(section) : "Начало работы"}
+        </div>
+        <h1>{demo ? "Ваши ящики" : "С чего начнём?"}</h1>
+        {section && (
+          <p role="status">
+            Чтобы открыть раздел «{sectionLabel(section)}», добавьте ящик или
+            попробуйте демонстрацию.
+          </p>
+        )}
+        <p>
+          Попробуйте Пикселя на вымышленных письмах. Подключать почту или
+          добавлять ключ AI не нужно.
+        </p>
+        <button
+          disabled={busy}
+          className="primary"
+          onClick={() => (demo ? choose(demo.id) : add({ demo: true }))}
+        >
+          {busy ? (
+            <>
+              Подключаем <Pixels />
+            </>
+          ) : (
+            <>
+              Открыть демонстрацию <ArrowRight />
+            </>
+          )}
+        </button>
+      </div>
+      <form
+        className="card mail-connect"
+        onSubmit={(e) => {
+          const f = fields(e);
+          if (external) {
+            wait(true);
+            setIssue("");
+            authorize({ ...f, provider: service, days: Number(f.days) }).catch(
+              (e) => {
+                wait(false);
+                setIssue(e.message);
+              },
+            );
+            return;
+          }
+          if (allowed) add({ ...f, host, days: Number(f.days) });
+        }}
+      >
+        <h2>Подключите почту</h2>
+        <small>
+          OpenMail не отмечает письма прочитанными и не отправляет ответы.
+        </small>
+        <input
+          name="login"
+          required
+          placeholder="Адрес почты или логин"
+          aria-label="Адрес почты или логин"
+          autoComplete="username"
+          value={login}
+          onChange={(e) => {
+            setLogin(e.target.value);
+            setManual("");
+            setOAuth(undefined);
+            setIssue("");
+          }}
+        />
+        {suggested ? (
+          <small>IMAP · {suggested} · TLS 993</small>
+        ) : (
+          me.hosts.length > 0 &&
+          (login.trim() ? (
+            <CategoryPicker
+              label="Сервер IMAP"
+              options={me.hosts}
+              display={(host) => host || "Выберите сервер IMAP"}
+              disabled={busy || authorizing}
+              value={manual}
+              onChange={(host) => {
+                setManual(host);
+                setOAuth(undefined);
+                setIssue("");
+              }}
+            />
+          ) : (
+            <small>Введите полный адрес, чтобы подобрать сервер.</small>
+          ))
+        )}
+        {allowed ? (
+          <>
+            {service === "google" && (
+              <div
+                className="mail-methods"
+                role="group"
+                aria-label="Способ подключения"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!!external}
+                  onClick={() => {
+                    setOAuth(true);
+                    setIssue("");
+                  }}
+                >
+                  Google
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!external}
+                  onClick={() => {
+                    setOAuth(false);
+                    setIssue("");
+                  }}
+                >
+                  Пароль приложения
+                </button>
+              </div>
+            )}
+            {external && config ? (
+              <div className="mail-oauth" key={service}>
+                <small>
+                  Выберите в {label} тот же адрес. OpenMail проверит доступ к
+                  входящим в режиме чтения.
+                </small>
+                {service === "google" && (
+                  <small>
+                    Google запрашивает полный доступ к почте для IMAP. OpenMail
+                    не отправляет и не удаляет письма.
+                  </small>
+                )}
+                {!config.configured && (
+                  <>
+                    <strong>Настройка OAuth · {label}</strong>
+                    <small>
+                      Для этой установки нужен идентификатор приложения.{" "}
+                      <a
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href={
+                          service === "google"
+                            ? "https://console.cloud.google.com/auth/clients"
+                            : "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+                        }
+                      >
+                        Открыть консоль {label}
+                      </a>
+                    </small>
+                    <small>
+                      Адрес возврата:{" "}
+                      <code>
+                        {location.origin}/oauth/{service}
+                      </code>
+                    </small>
+                    <input
+                      required
+                      name="client_id"
+                      placeholder="Client ID приложения"
+                      aria-label="Client ID приложения"
+                      autoComplete="off"
+                    />
+                    {service === "google" && (
+                      <input
+                        required
+                        type="password"
+                        name="client_secret"
+                        aria-label="Client secret приложения"
+                        placeholder="Client secret приложения"
+                        autoComplete="new-password"
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
+                <small>
+                  Включите IMAP в настройках почты и используйте отдельный
+                  пароль приложения.
+                  {passwordPages[host] && (
+                    <>
+                      {" "}
+                      <a
+                        href={passwordPages[host]}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Создать пароль приложения
+                      </a>
+                    </>
+                  )}
+                </small>
+                <input
+                  key={host}
+                  type="password"
+                  name="password"
+                  autoComplete="new-password"
+                  aria-label="Пароль приложения"
+                  required
+                  placeholder="Пароль приложения"
+                />
+              </>
+            )}
+            <input type="hidden" name="days" value={days} />
+            <CategoryPicker
+              label="Период синхронизации"
+              value={days}
+              options={["7", "30", "90"]}
+              display={(value) => `${value} дней`}
+              onChange={setDays}
+              disabled={busy || authorizing}
+            />
+            <p>
+              До 500 писем в каждой включённой папке. Сначала загружаются только
+              входящие. При переносе или удалении письма на сервере локальные
+              правки могут быть потеряны.
+            </p>
+            {issue && <small role="alert">{issue}</small>}
+            <button disabled={busy || authorizing} className="primary">
+              {busy || authorizing ? (
+                <Pixels />
+              ) : external ? (
+                `Войти через ${label}`
+              ) : (
+                "Подключить"
+              )}
+            </button>
+          </>
+        ) : suggested || !me.hosts.length ? (
+          <p>
+            Сервер {suggested} не разрешён. Добавьте его в список{" "}
+            <code>IMAP_HOSTS</code> и перезапустите OpenMail.
+          </p>
+        ) : null}
+      </form>
+    </section>
+  );
+}
+type DocumentText = { part: number; text: string; sha256: string };
+function Attachments({
+  m,
+  target,
+  onForget,
+}: {
+  m: Message;
+  target?: number;
+  onForget: () => void;
+}) {
+  const { run, busy } = useAction();
+  const [expanded, show] = useState<number>();
+  const path = "documents/" + m.id;
+  const {
+    data = [],
+    isPending,
+    isError,
+  } = useQuery<DocumentText[]>({
+    queryKey: ["documents", m.id],
+    queryFn: () => api(path),
+    gcTime: 0,
+  });
+  useEffect(() => {
+    if (target !== undefined && data.some((doc) => doc.part === target)) {
+      show(target);
+      document
+        .getElementById("part-" + target)
+        ?.scrollIntoView({ block: "start" });
+    }
+  }, [target, data]);
+  return (
+    <section className="attachments">
+      {m.files.map((name, i) => {
+        const item = data.find((d) => d.part === i);
+        const image = /\.(png|jpe?g)$/i.test(name);
+        const Icon = image
+          ? FileImage
+          : /\.(xlsx|csv)$/i.test(name)
+            ? FileSpreadsheet
+            : /\.pdf$/i.test(name)
+              ? FileType
+              : /\.(txt|docx)$/i.test(name)
+                ? FileText
+                : Paperclip;
+        return (
+          <div key={i} id={"part-" + i} className="attachment">
+            <div className="row">
+              <Icon aria-hidden="true" />
+              <strong>{name}</strong>
+              {item ? (
+                <button onClick={() => show(expanded === i ? undefined : i)}>
+                  {expanded === i ? "Свернуть" : "Открыть текст"}
+                </button>
+              ) : image || /\.(txt|csv|docx|xlsx|pdf)$/i.test(name) ? (
+                <button
+                  disabled={busy || isPending || isError}
+                  onClick={() =>
+                    run(async () => {
+                      await api(path + "/" + i, {});
+                      show(i);
+                    })
+                  }
+                >
+                  {isError
+                    ? "Нет связи"
+                    : busy
+                      ? "Обработка…"
+                      : image
+                        ? "Распознать текст"
+                        : "Прочитать локально"}
+                </button>
+              ) : (
+                <small>Только имя файла</small>
+              )}
+            </div>
+            {item && expanded === i && (
+              <>
+                <small>
+                  Извлечённый текст · часть {i + 1} · SHA-256{" "}
+                  {item.sha256.slice(0, 12)}
+                </small>
+                {item.text.includes("[OCR]") && (
+                  <small>Локальное OCR · Сверьте результат с оригиналом.</small>
+                )}
+                <pre>{item.text}</pre>
+                <Remember message={m.id} source={item.text} part={i} />
+                <small>
+                  При удалении текста удалятся связанные записи памяти.
+                </small>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await api(`${path}/${i}/remove`, {});
+                      show(undefined);
+                      onForget();
+                    })
+                  }
+                >
+                  Удалить извлечённый текст
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })}
+      <small>
+        Текст сохраняется на вашем сервере для поиска. Модели он не передаётся.
+      </small>
+    </section>
+  );
+}
+const folders: Record<string, string> = {
+  Отправленные: "SENT",
+  Архив: "ARCHIVE",
+  Спам: "JUNK",
+  Корзина: "TRASH",
+};
+const folderLabel = (folder: string) =>
+  Object.keys(folders).find((label) => folders[label] === folder) || "Все";
+function threadKey(m: Message) {
+  const isolated = ["JUNK", "TRASH"].includes(m.folder) ? m.folder : "mail";
+  return JSON.stringify([m.account, isolated, m.thread || m.id]);
+}
+function Reader({
+  m,
+  draft,
+  set,
+  me,
+  thread,
+  open,
+  target,
+  onForget,
+}: {
+  m: Message;
+  draft: string;
+  set: (text: string) => void;
+  me: Me;
+  thread: Message[];
+  open: (id: string) => void;
+  target?: number;
+  onForget: () => void;
+}) {
+  const { run, busy } = useAction();
+  const edit = (b: unknown) => run(() => api("message/" + m.id, b));
+  const { analysis: x } = m;
+  return (
+    <article className="reader">
+      <div className="paper">
+        <h2>{m.subject || "Без темы"}</h2>
+        {thread.length > 1 && (
+          <details className="conversation">
+            <summary>Переписка · {thread.length}</summary>
+            {thread.map((t) => (
+              <button
+                key={t.id}
+                disabled={t.id === m.id}
+                onClick={() => open(t.id)}
+              >
+                <strong>{t.folder === "SENT" ? "Вы" : t.sender}</strong>
+                <small>
+                  {sectionLabel(folderLabel(t.folder))} ·{" "}
+                  {t.received
+                    ? new Date(t.received * 1000).toLocaleString("ru", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })
+                    : "Без даты"}
+                </small>
+                <span>{t.body.slice(0, 100) || t.subject}</span>
+              </button>
+            ))}
+          </details>
+        )}
+        <div className="byline">
+          <Avatar sender={m.sender} />
+          <div>
+            <strong>{m.sender}</strong>
+            <small>Кому: {m.recipients}</small>
+          </div>
+          <small>
+            {m.received
+              ? new Date(m.received * 1000).toLocaleString("ru")
+              : "Дата не указана"}
+          </small>
+        </div>
+        <div className="body">{m.body}</div>
+        {!!x.promises?.length && (
+          <section className="promise-review">
+            <strong>Возможные обещания · проверьте</strong>
+            {x.promises.map((quote) => (
+              <div key={quote}>
+                <p>«{quote}»</p>
+                <Remember message={m.id} source={quote} suggestion />
+              </div>
+            ))}
+          </section>
+        )}
+        <Remember message={m.id} source={m.body} />
+        {!!m.files.length && (
+          <Attachments m={m} target={target} onForget={onForget} />
+        )}
+      </div>
+      <aside className="insights">
+        <h3>
+          <Sparkles /> Разбор письма
+        </h3>
+        <div className="property">
+          <Tag />
+          Категория
+          <CategoryPicker
+            options={me.categories}
+            value={m.category || x.category}
+            onChange={(category) => edit({ category })}
+          />
+        </div>
+        <div className="property">
+          <MessageSquareText />
+          Ответ{" "}
+          <b>{x.waiting ? "Жду ответа" : x.reply ? "Нужен" : "Не требуется"}</b>
+        </div>
+        <div className="property">
+          <Paperclip />
+          Вложения <b>{m.files.length}</b>
+        </div>
+        <section>
+          <strong>
+            {x.ai ? "Анализ · " + x.ai.model : "Локальная выжимка"}
+          </strong>
+          <p>{x.ai?.summary || x.summary}</p>
+          {x.ai && <blockquote>{x.ai.quote}</blockquote>}
+        </section>
+        {m.task && (
+          <section>
+            <strong>
+              <CircleCheck />
+              Основное поручение · {m.task}
+            </strong>
+            <p>{x.task}</p>
+            {(m.task === "предложено"
+              ? ["принято", "отклонено"]
+              : m.task === "принято"
+                ? ["выполнено", "отменено"]
+                : []
+            ).map((t, i) => (
+              <button
+                disabled={busy}
+                className={!i ? "primary" : ""}
+                key={t}
+                onClick={() => edit({ task: t })}
+              >
+                {m.task === "предложено"
+                  ? i
+                    ? "Отклонить"
+                    : "Принять"
+                  : i
+                    ? "Отменить"
+                    : "Завершить"}
+              </button>
+            ))}
+            {x.requests?.slice(1).map((request) => (
+              <div key={request}>
+                <p>{request}</p>
+                <Remember message={m.id} source={request} suggestion />
+              </div>
+            ))}
+          </section>
+        )}
+      </aside>
+      <section className="compose">
+        <h3>
+          <FilePenLine />
+          Черновик ответа
+        </h3>
+        {me.ai.base && (me.ai.local || me.ai.chatConsent !== false) ? (
+          <form
+            onSubmit={(e) => {
+              const f = fields(e);
+              if (
+                me.ai.local ||
+                confirm(
+                  `Передать тему, текст этого письма и инструкцию на ${me.ai.base} (${me.ai.model}) для анализа и нового черновика?`,
+                )
+              )
+                run(async () =>
+                  set(
+                    (
+                      await api("infer/" + m.id, {
+                        ...f,
+                        ...me.ai,
+                        consent: true,
+                      })
+                    ).reply,
+                  ),
+                );
+            }}
+          >
+            <select name="style">
+              {[
+                "Кратко",
+                "Деловой стиль",
+                "Подробно",
+                "Уточняющие вопросы",
+                "Отказ",
+                "Подтверждение",
+              ].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <input
+              name="instructions"
+              placeholder="Инструкция модели"
+              maxLength={500}
+            />
+            <button disabled={busy}>
+              <Sparkles />
+              Подготовить с AI
+            </button>
+          </form>
+        ) : (
+          <button
+            onClick={() =>
+              set(
+                "Здравствуйте!\n\nСпасибо за письмо. Уточните, пожалуйста, детали по теме «" +
+                  m.subject +
+                  "».",
+              )
+            }
+          >
+            Вставить шаблон уточнения
+          </button>
+        )}
+        <textarea
+          aria-label="Черновик"
+          value={draft}
+          onChange={(e) => set(e.target.value)}
+          rows={5}
+        />
+        <button
+          className="primary"
+          disabled={busy || draft === (m.draft || "")}
+          onClick={() => edit({ draft })}
+        >
+          {draft && draft === m.draft ? "Сохранено" : "Сохранить черновик"}
+        </button>
+      </section>
+    </article>
+  );
+}
+function Avatar({ sender }: { sender: string }) {
+  const text = sender.split("<")[0].trim() || sender;
+  return (
+    <div aria-hidden className="avatar" data-color={text.charCodeAt(0) % 4}>
+      {text
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((s) => s[0])
+        .join("")
+        .toUpperCase()}
+    </div>
+  );
+}
+function Skeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <div role="status" aria-label="Загрузка" className="bones">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i}>
+          <i />
+          <i />
+          <i />
+        </div>
+      ))}
+    </div>
+  );
+}
+const tools = ["Сегодня", "Память"];
+const syncing = (a: Account) =>
+  ["Загрузка", "Синхронизация", "В очереди"].includes(a.state);
+function Workspace({
+  me,
+  a,
+  controls,
+  choose,
+  initialPage,
+}: {
+  me: Me;
+  a: Account;
+  controls: React.ReactNode;
+  choose: (id: string) => void;
+  initialPage: string;
+}) {
+  const {
+    data: list = [],
+    isError,
+    isLoading,
+  } = useQuery<Message[]>({
+    queryKey: ["mail", me.email, a.id],
+    queryFn: () => api("mail/" + a.id),
+    refetchInterval: syncing(a) ? 5000 : 60000,
+  });
+  const lastSync = useRef(a.last_sync);
+  useEffect(() => {
+    if (lastSync.current !== a.last_sync) {
+      lastSync.current = a.last_sync;
+      client.invalidateQueries({ queryKey: ["mail", me.email, a.id] });
+    }
+  }, [a.last_sync, a.id, me.email]);
+  const [q, query] = useState(""),
+    [tab, filter] = useState(
+      tools.includes(initialPage) || initialPage === "chat"
+        ? "Все"
+        : initialPage,
+    ),
+    [id, selectMessage] = useState("");
+  const [target, focusPart] = useState<number>();
+  const [tool, setTool] = useState(
+    tools.includes(initialPage) ? initialPage : "",
+  );
+  const unified = tab === "Общая лента" && !tool;
+  const extra = useQueries({
+    queries: unified
+      ? me.accounts
+          .filter((box) => box.id !== a.id)
+          .map((box) => ({
+            queryKey: ["mail", me.email, box.id],
+            queryFn: (): Promise<Message[]> => api("mail/" + box.id),
+            refetchInterval: syncing(box) ? 5000 : 60000,
+          }))
+      : [],
+  });
+  const mail = unified
+    ? [...list, ...extra.flatMap((result) => result.data || [])].sort(
+        (x, y) => y.received - x.received,
+      )
+    : list;
+  const folder = folders[tab];
+  const folderStatus = a.folders?.[folder];
+  const enabled = !!folderStatus && folderStatus !== "off";
+  const [insights, toggle] = useState(true);
+  const [chat, setChat] = useState(initialPage === "chat");
+  const [dictation, setDictation] = useState(false);
+  const [reading, read] = useState(false);
+  const searchField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function find(event: KeyboardEvent) {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "k" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        event.preventDefault();
+        searchField.current?.focus();
+        searchField.current?.select();
+      }
+    }
+    window.addEventListener("keydown", find);
+    return () => window.removeEventListener("keydown", find);
+  }, []);
+  function navigate(name: string) {
+    setTool(tools.includes(name) ? name : "");
+    if (name in filters) {
+      filter(name);
+      query("");
+      selectMessage("");
+      focusPart(undefined);
+    }
+    read(false);
+  }
+  const [revision, reset] = useState(0);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  function updateDraft(id: string, text: string) {
+    setEdits((old) => ({ ...old, [id]: text }));
+  }
+  const reader = useRef<HTMLDivElement>(null);
+  function open(id: string, part?: number) {
+    if (part === undefined)
+      requestAnimationFrame(() => reader.current?.scrollTo(0, 0));
+    setTool("");
+    read(!!id);
+    selectMessage(id);
+    focusPart(part);
+  }
+  const { run, busy } = useAction();
+  const filters: Record<string, (m: Message) => unknown> = {
+    Все: (m) => m.folder === "INBOX",
+    "Общая лента": (m) => m.folder === "INBOX",
+    Новые: (m) => m.folder === "INBOX" && m.unread,
+    Важные: (m) => m.folder === "INBOX" && m.analysis.important,
+    "Ждут ответа": (m) => m.folder === "INBOX" && m.analysis.reply,
+    "Жду ответа": (m) => m.analysis.waiting,
+    Обещания: (m) => m.analysis.promises?.length,
+    Поручения: (m) => ["предложено", "принято"].includes(m.task),
+    Черновики: (m) => m.draft,
+    Вложения: (m) => !["TRASH", "JUNK"].includes(m.folder) && m.files.length,
+    ...Object.fromEntries(
+      Object.entries(folders).map(([label, role]) => [
+        label,
+        (m: Message) => m.folder === role,
+      ]),
+    ),
+  };
+  const counts = Object.fromEntries(
+    Object.entries(filters).map(([name, test]) => [
+      name,
+      list.filter(test).length,
+    ]),
+  );
+  delete counts["Общая лента"];
+  const grouped = new Map<string, Message[]>();
+  for (const item of mail) {
+    const key = threadKey(item);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key)!.push(item);
+  }
+  const filtered = mail.filter(
+    (m) =>
+      filters[tab](m) &&
+      [
+        m.sender,
+        m.recipients,
+        m.subject,
+        m.body,
+        ...m.files,
+        m.category || m.analysis.category,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.toLowerCase()),
+  );
+  const heads = new Map<string, Message>();
+  for (const m of filtered) {
+    const key = threadKey(m);
+    if (!heads.has(key)) heads.set(key, m);
+  }
+  const matches = Array.from(heads.values());
+  const loading =
+    ((isLoading || extra.some((result) => result.isLoading)) && !mail.length) ||
+    (!isError && !mail.length && syncing(a));
+  const collecting = loading || syncing(a) || busy;
+  const progress =
+    a.state === "В очереди"
+      ? "Жду начала синхронизации"
+      : syncing(a)
+        ? "Собираю письма"
+        : "Открываю почту";
+  const requested = mail.find((m) => m.id === id);
+  const selected =
+    requested && (heads.has(threadKey(requested)) || unified)
+      ? requested
+      : matches[0];
+  const head = selected && heads.get(threadKey(selected));
+  const index = head ? matches.indexOf(head) : -1;
+  const context =
+    unified && selected
+      ? me.accounts.find((box) => box.id === selected.account) || a
+      : a;
+  const contextList = unified
+    ? mail.filter((m) => m.account === context.id)
+    : list;
+  const dayStart = new Date().setHours(0, 0, 0, 0);
+  const todayMail =
+    tool === "Сегодня"
+      ? list.filter(
+          (m) =>
+            m.received * 1000 >= dayStart && m.received * 1000 <= Date.now(),
+        )
+      : [];
+  const todayInbox = todayMail.filter(filters.Все);
+  function showSource(id: string, part?: number) {
+    query("");
+    const source = mail.find((m) => m.id === id);
+    if (!unified) filter(folderLabel(source?.folder || "INBOX"));
+    open(id, part);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(part === undefined ? "article" : "#part-" + part)
+        ?.scrollIntoView(),
+    );
+  }
+  return (
+    <>
+      <header className="topbar">
+        <Brand />
+        <label className="finder">
+          <Search />
+          <input
+            ref={searchField}
+            type="search"
+            aria-label="Поиск по почте"
+            aria-keyshortcuts="Meta+k Control+k"
+            placeholder="Поиск по почте"
+            value={q}
+            onFocus={() => {
+              setTool("");
+              read(false);
+            }}
+            onChange={(e) => {
+              query(e.target.value);
+              open("");
+            }}
+          />
+          {!q && <kbd>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>}
+        </label>
+        <button
+          className="chat-launch"
+          aria-label="Ассистент"
+          title={chat ? "Закрыть чат" : "Открыть чат с Пикселем"}
+          aria-expanded={chat}
+          aria-controls="pixel-chat"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setDictation(false);
+            setChat((value) => !value);
+          }}
+        >
+          <Courier working={collecting} />
+        </button>
+        {controls}
+      </header>
+      <main className="desk">
+        <Sidebar
+          current={tool || tab}
+          counts={counts}
+          working={collecting}
+          assistant={(voice) => {
+            setDictation(voice);
+            setChat(true);
+          }}
+          select={(name) => {
+            if (name === "settings" || name === "connect")
+              choose(name === "settings" ? name : "");
+            else navigate(name);
+          }}
+        />
+        <div
+          className={
+            "surface" + (reading ? " reading" : "") + (tool ? " tooling" : "")
+          }
+        >
+          <section className="inbox">
+            <div className="bar">
+              <h2>{tab === "Все" ? "Входящие" : tab}</h2>
+              {!loading && <b>{filtered.length}</b>}
+              <div className="filter">
+                <CategoryPicker
+                  label="Фильтр"
+                  value={tab}
+                  options={Object.keys(filters)}
+                  display={(key) =>
+                    sectionLabel(key) +
+                    (counts[key] === undefined ? "" : ` · ${counts[key]}`)
+                  }
+                  onChange={navigate}
+                  triggerContent={<ListFilter />}
+                />
+              </div>
+            </div>
+            {folder && (a.host || !enabled) && (
+              <div className="folder-status">
+                <small>
+                  {!enabled
+                    ? a.host
+                      ? folderStatus === "off"
+                        ? "Синхронизация выключена. Сохранённые письма остаются здесь."
+                        : `Загрузить письма за ${a.days} дн. и обновлять папку?`
+                      : "Добавьте пример письма в эту папку."
+                    : folderStatus === "missing"
+                      ? "Сервер не обозначил эту папку. Сохранённые письма не обновлены."
+                      : folderStatus === "error"
+                        ? "Не удалось обновить папку."
+                        : folderStatus === "pending"
+                          ? syncing(a)
+                            ? "Папка в очереди"
+                            : "Обновление приостановлено"
+                          : "Синхронизация включена"}
+                </small>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(() =>
+                      api("folders/" + a.id, { folder, enabled: !enabled }),
+                    )
+                  }
+                >
+                  {enabled
+                    ? "Отключить"
+                    : a.host
+                      ? "Включить"
+                      : "Показать пример"}
+                </button>
+              </div>
+            )}
+            {unified && (
+              <small className="feed-status">
+                {extra.some((item) => item.isError) || isError
+                  ? "Не все ящики доступны"
+                  : extra.some((item) => item.isLoading)
+                    ? "Загружаю ящики…"
+                    : `Входящие · ящиков: ${me.accounts.length}`}
+              </small>
+            )}
+            <div className="letters" key={tab + ":" + loading}>
+              {isError && !mail.length ? (
+                <p role="alert">Нет соединения. Повторяем запрос…</p>
+              ) : loading ? (
+                <>
+                  <Collecting label={progress} />
+                  <Skeleton />
+                </>
+              ) : matches.length ? (
+                matches.map((m) => (
+                  <button
+                    key={m.id}
+                    className={
+                      "letter " + (m === head && !tool ? "active" : "")
+                    }
+                    onClick={() => open(m.id)}
+                  >
+                    {m === head && !tool && (
+                      <motion.i
+                        className="selected-letter"
+                        layoutId="current-letter"
+                        transition={{
+                          type: "spring",
+                          stiffness: 385,
+                          damping: 36,
+                        }}
+                      />
+                    )}
+                    <Avatar
+                      sender={m.folder === "SENT" ? m.recipients : m.sender}
+                    />
+                    <div>
+                      {unified && (
+                        <small className="feed-address">
+                          {
+                            me.accounts.find((box) => box.id === m.account)
+                              ?.login
+                          }
+                        </small>
+                      )}
+                      <div className="sender">
+                        <b>
+                          {m.folder === "SENT"
+                            ? `Кому: ${m.recipients}`
+                            : m.sender}
+                        </b>
+                        {grouped
+                          .get(threadKey(m))!
+                          .some((t) => t.folder === m.folder && t.unread) ? (
+                          <i aria-label="Новое" />
+                        ) : null}
+                        <small>
+                          {m.received
+                            ? new Date(m.received * 1000).toLocaleTimeString(
+                                "ru",
+                                { hour: "2-digit", minute: "2-digit" },
+                              )
+                            : ""}
+                        </small>
+                      </div>
+                      <strong>{m.subject || "Без темы"}</strong>
+                      <span>{m.analysis.summary || m.body}</span>
+                      <div className="tags">
+                        {grouped.get(threadKey(m))!.length > 1 && (
+                          <small className="thread-count">
+                            Переписка · {grouped.get(threadKey(m))!.length}
+                          </small>
+                        )}
+                        {m.analysis.reply && <small>Ждёт ответа</small>}
+                        {m.analysis.waiting && <small>Жду ответа</small>}
+                        {!!m.analysis.promises?.length && (
+                          <small>Возможное обещание</small>
+                        )}
+                        {m.task === "принято" && <small>В работе</small>}
+                        {m.draft && <FilePenLine />}
+                        {!!m.files.length && <Paperclip />}
+                      </div>
+                    </div>
+                  </button>
+                ))
+              ) : (
+                <div className="empty">
+                  <Inbox />
+                  {folder && !q
+                    ? !enabled || folderStatus !== "ready"
+                      ? "Нет загруженных писем"
+                      : "Папка пуста"
+                    : mail.length
+                      ? "Ничего не найдено"
+                      : "Загруженных писем нет"}
+                  {mail.length > 0 && (!folder || q) && (
+                    <button onClick={() => navigate("Все")}>
+                      Сбросить фильтры
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {a.host && !unified && (
+              <div className="sync">
+                <small role="status">
+                  {loading || syncing(a) ? progress : a.state}
+                  {!collecting && a.last_sync
+                    ? " · " +
+                      new Date(a.last_sync * 1000).toLocaleTimeString("ru", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : ""}
+                </small>
+                {a.oauth && a.state === "Повторите вход" ? (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(() =>
+                        authorize({
+                          provider: a.oauth,
+                          reconnect: a.id,
+                          login: a.login,
+                          days: a.days,
+                        }),
+                      )
+                    }
+                  >
+                    Войти заново
+                  </button>
+                ) : a.state === "Обновите пароль IMAP" ? (
+                  <form
+                    className="row"
+                    onSubmit={(e) => {
+                      const b = fields(e);
+                      run(() => api("credential/" + a.id, b));
+                    }}
+                  >
+                    <input
+                      required
+                      name="password"
+                      type="password"
+                      placeholder="Новый пароль приложения"
+                    />
+                    <button disabled={busy}>Подключить</button>
+                  </form>
+                ) : (
+                  <button
+                    disabled={collecting}
+                    onClick={() => run(() => api(`accounts/${a.id}/sync`, {}))}
+                  >
+                    {collecting ? (
+                      <>
+                        <Pixels /> В работе
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw /> Обновить
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+          <div className="detail">
+            <div className="bar crumb">
+              <button
+                className="back"
+                aria-label="К списку"
+                onClick={() => {
+                  setTool("");
+                  read(false);
+                }}
+              >
+                <ArrowLeft />
+              </button>
+              <Mail />
+              <span>{context.login}</span>
+              <ChevronRight />
+              {tool || (tab === "Все" ? "Входящие" : tab)}
+              {tool ? (
+                <button
+                  className="push"
+                  aria-label="Закрыть"
+                  onClick={() => setTool("")}
+                >
+                  <X />
+                </button>
+              ) : (
+                selected && (
+                  <>
+                    <small className="push">
+                      {index < 0 && selected
+                        ? sectionLabel(folderLabel(selected.folder))
+                        : `${index + 1} из ${matches.length}`}
+                    </small>
+                    <button
+                      aria-label="Предыдущее письмо"
+                      disabled={index <= 0}
+                      onClick={() => open(matches[index - 1].id)}
+                    >
+                      <ChevronLeft />
+                    </button>
+                    <button
+                      aria-label="Следующее письмо"
+                      disabled={index === matches.length - 1}
+                      onClick={() => open(matches[index + 1].id)}
+                    >
+                      <ChevronRight />
+                    </button>
+                    <button
+                      className="toggle"
+                      aria-label="Разбор письма"
+                      aria-pressed={insights}
+                      onClick={() => toggle(!insights)}
+                    >
+                      <PanelRight />
+                    </button>
+                  </>
+                )
+              )}
+            </div>
+            {tool === "Сегодня" && (
+              <div className="tool">
+                <section className="assistant briefing">
+                  <h2>
+                    Сегодня ·{" "}
+                    {new Date().toLocaleDateString("ru", {
+                      day: "numeric",
+                      month: "long",
+                    })}
+                  </h2>
+                  {isError ? (
+                    <p>Письма недоступны</p>
+                  ) : loading ? (
+                    <Skeleton rows={2} />
+                  ) : (
+                    <div className="day-summary">
+                      <strong>
+                        <Courier />
+                        Сводка Пикселя
+                      </strong>
+                      <p>
+                        С начала дня: входящих — {todayInbox.length}, из них
+                        важных — {todayInbox.filter(filters.Важные).length}.{" "}
+                        {a.folders?.SENT === "ready" &&
+                          `Отправлено — ${todayMail.filter(filters.Отправленные).length}.`}
+                      </p>
+                      {a.folders?.SENT !== "ready" && (
+                        <button onClick={() => navigate("Отправленные")}>
+                          {a.host
+                            ? "Настроить отправленные"
+                            : "Посмотреть пример отправленного письма"}{" "}
+                          <ChevronRight />
+                        </button>
+                      )}
+                      <h3>По всей загруженной почте</h3>
+                      {[
+                        "Новые",
+                        "Ждут ответа",
+                        "Жду ответа",
+                        "Обещания",
+                        "Поручения",
+                      ].map((name) => (
+                        <button key={name} onClick={() => navigate(name)}>
+                          {name === "Обещания"
+                            ? "Проверить обещания"
+                            : sectionLabel(name)}{" "}
+                          · {counts[name]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <Deadlines account={a.id} open={showSource} />
+                  {list.some(filters.Обещания) && (
+                    <>
+                      <h3>Возможные обещания</h3>
+                      {list
+                        .filter(filters.Обещания)
+                        .slice(0, 5)
+                        .map((m) => (
+                          <button key={m.id} onClick={() => showSource(m.id)}>
+                            <small>
+                              Кому: {m.recipients} · {m.subject}
+                            </small>
+                            {m.analysis.promises?.[0]}
+                          </button>
+                        ))}
+                    </>
+                  )}
+                  {list.some(filters["Жду ответа"]) && (
+                    <>
+                      <h3>Кто ещё не ответил</h3>
+                      {list
+                        .filter(filters["Жду ответа"])
+                        .slice(0, 5)
+                        .map((m) => (
+                          <button key={m.id} onClick={() => showSource(m.id)}>
+                            <small>
+                              {m.analysis.waitingFor || m.recipients} ·{" "}
+                              {m.subject}
+                            </small>
+                            {m.analysis.waiting}
+                          </button>
+                        ))}
+                    </>
+                  )}
+                  {!isError && !loading && (
+                    <>
+                      <h3>Открытые поручения · {counts.Поручения}</h3>
+                      {!counts.Поручения && <p>Открытых поручений нет</p>}
+                      {list
+                        .filter(filters.Поручения)
+                        .sort(
+                          (a, b) =>
+                            Number(b.analysis.important) -
+                            Number(a.analysis.important),
+                        )
+                        .map((m) => (
+                          <button key={m.id} onClick={() => showSource(m.id)}>
+                            <small>
+                              {m.analysis.important && "Важно · "}
+                              {m.task} · {m.sender}
+                            </small>
+                            {m.analysis.task}
+                          </button>
+                        ))}
+                    </>
+                  )}
+                </section>
+              </div>
+            )}
+            <div className="tool" hidden={tool !== "Память"}>
+              <Memory
+                account={a.id}
+                open={showSource}
+                onChange={() => reset((n) => n + 1)}
+              />
+            </div>
+            <div
+              ref={reader}
+              className={"scroll-reader" + (insights ? "" : " compact")}
+              hidden={!!tool}
+              key={selected?.id}
+            >
+              {loading ? (
+                <Collecting label={progress} />
+              ) : selected ? (
+                <Reader
+                  key={selected.id}
+                  m={selected}
+                  draft={edits[selected.id] ?? selected.draft ?? ""}
+                  set={(text) => updateDraft(selected.id, text)}
+                  me={me}
+                  thread={grouped.get(threadKey(selected))!}
+                  open={open}
+                  target={target}
+                  onForget={() => {
+                    focusPart(undefined);
+                    reset((n) => n + 1);
+                  }}
+                />
+              ) : (
+                <div className="empty">
+                  <Mail />
+                  Выберите письмо
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        <Chat
+          dictation={dictation}
+          key={JSON.stringify([revision, me.ai, context.id])}
+          visible={chat}
+          close={() => setChat(false)}
+          account={context.id}
+          ai={me.ai}
+          ids={new Set(contextList.map((m) => m.id))}
+          reviewDraft={(id, text) => {
+            const message = contextList.find((m) => m.id === id);
+            if (!message) return;
+            const existing = edits[id] ?? message.draft;
+            if (
+              existing &&
+              existing !== text &&
+              !confirm(
+                "В редакторе уже есть текст. Заменить его предложенным вариантом? Сохранённый черновик изменится только после сохранения.",
+              )
+            )
+              return;
+            updateDraft(id, text);
+            setChat(false);
+            toggle(true);
+            showSource(id);
+            requestAnimationFrame(() => {
+              const field =
+                reader.current?.querySelector<HTMLTextAreaElement>(
+                  ".compose textarea",
+                );
+              field?.focus({ preventScroll: true });
+              field?.scrollIntoView({ block: "center" });
+            });
+          }}
+          current={tool ? undefined : selected}
+          open={showSource}
+        />
+      </main>
+    </>
+  );
+}
+function Cabinet({ me }: { me: Me }) {
+  const setup = location.search === "?setup=groq";
+  const requested = new URLSearchParams(location.search).get("mailbox");
+  const first =
+    me.accounts.find((item) => item.id === requested)?.id ||
+    me.accounts[0]?.id ||
+    "";
+  const [id, setId] = useState(
+    setup ? "settings" : location.search === "?connect" ? "" : first,
+  );
+  const [initialPage, page] = useState(setup ? "Ассистент" : "");
+  const [last, remember] = useState(first);
+  function choose(next: string, section = "") {
+    if (next && next !== "settings") remember(next);
+    page(section);
+    setId(next);
+  }
+  const a = me.accounts.find((a) => a.id === id);
+  const totalUnread = me.accounts.reduce((sum, box) => sum + box.unread, 0);
+  const controls = a && (
+    <div className="controls">
+      <div className="account-switch">
+        <CategoryPicker
+          label="Ящики"
+          menuTitle={`Подключённые ящики · ${me.accounts.length}`}
+          action={{
+            label: "Подключить ящик",
+            icon: <Plus />,
+            run: () => choose(""),
+          }}
+          value={id}
+          options={me.accounts.map((box) => box.id)}
+          onChange={choose}
+          menuWidth={310}
+          display={() => `${a.login}, всего непрочитанных: ${totalUnread}`}
+          triggerContent={
+            <>
+              <svg
+                className="mailbox-icon"
+                viewBox="0 0 18 18"
+                fill="currentColor"
+                aria-hidden="true"
+                shapeRendering="crispEdges"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M3 2h15v12H3zM5 4v1h2v1h2v1h3V6h2V5h2V4zM5 7v5h11V7h-2v1h-2v1H9V8H7V7zM0 5h2v10h13v2H0z"
+                />
+              </svg>
+              <span className="mailbox-label">Ящики</span>
+              <span className="mailbox-address">{a.login}</span>
+              {totalUnread > 0 && (
+                <strong>{totalUnread > 99 ? "99+" : totalUnread}</strong>
+              )}
+            </>
+          }
+          renderOption={(key) => {
+            const box = me.accounts.find((item) => item.id === key)!;
+            return (
+              <>
+                <span>{box.login}</span>
+                {box.unread > 0 && (
+                  <strong aria-label={`Непрочитанных: ${box.unread}`}>
+                    {box.unread}
+                  </strong>
+                )}
+              </>
+            );
+          }}
+        />
+      </div>
+    </div>
+  );
+  return (
+    <div className="shell">
+      {!a && (
+        <header className="topbar">
+          <Brand />
+        </header>
+      )}
+      {a ? (
+        <Workspace
+          key={id}
+          a={a}
+          me={me}
+          controls={controls}
+          choose={choose}
+          initialPage={initialPage || "Все"}
+        />
+      ) : (
+        <main className="desk setup">
+          <Sidebar
+            current={id === "settings" ? "settings" : initialPage || "connect"}
+            assistant={() => {
+              const box =
+                me.accounts.find((item) => item.id === last) || me.accounts[0];
+              if (box) choose(box.id, "chat");
+              else choose("settings", "Ассистент");
+            }}
+            select={(name) => {
+              if (name === "settings" || name === "connect")
+                choose(name === "settings" ? name : "");
+              else
+                choose(
+                  me.accounts.find((x) => x.id === last)?.id ||
+                    me.accounts[0]?.id ||
+                    "",
+                  name,
+                );
+            }}
+          />
+          {id === "settings" ? (
+            <Settings
+              key={initialPage}
+              initialSection={initialPage || "Общие"}
+              me={me}
+              choose={choose}
+              back={() =>
+                choose(
+                  me.accounts.find((x) => x.id === last)?.id ||
+                    me.accounts[0]?.id ||
+                    "",
+                )
+              }
+            />
+          ) : (
+            <Connect
+              me={me}
+              section={initialPage}
+              choose={(next) => choose(next, initialPage)}
+            />
+          )}
+        </main>
+      )}
+    </div>
+  );
+}
+function App() {
+  const me = useQuery<Me | null>({
+    queryKey: ["me"],
+    queryFn: () => api("me"),
+    refetchInterval: ({ state }) =>
+      state.data?.accounts.some(syncing) ? 2500 : 10000,
+  });
+  useEffect(() => {
+    if (!me.isSuccess) return;
+    const path = me.data
+      ? "/app"
+      : location.pathname === "/register"
+        ? "/register"
+        : "/login";
+    const target =
+      path +
+      (!me.data && location.search === "?setup=groq" ? location.search : "");
+    if (location.pathname + location.search !== target)
+      history.replaceState(null, "", target);
+  }, [me.isSuccess, me.data]);
+  if (me.isSuccess && !me.data) return <Auth />;
+  return (
+    <>
+      {me.isPending ? (
+        <div className="boot">
+          <Collecting label="Открываю OpenMail" />
+        </div>
+      ) : me.isError ? (
+        "Сервер недоступен"
+      ) : (
+        me.data && <Cabinet key={me.data.email} me={me.data} />
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  <MotionConfig reducedMotion="user">
+    <QueryClientProvider client={client}>
+      {/^\/oauth\/(google|microsoft)$/.test(location.pathname) ? (
+        <OAuthReturn />
+      ) : (
+        <App />
+      )}
+    </QueryClientProvider>
+  </MotionConfig>,
+);

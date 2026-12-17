@@ -1,0 +1,96 @@
+from datetime import UTC, datetime, timedelta
+
+from backend.db import engine, messages
+from backend.followups import outgoing
+from backend.worker import record
+
+
+def test_promises_are_verbatim_and_not_quoted():
+    body = """В пятницу пришлю расчёт. Не отправлю отчёт.
+Если успею, проверю проект. Может быть, позвоню.
+> Завтра отправлю ответ.
+Подготовлю договор. Согласуете?
+Вчера Пётр написал:
+Пришлю документы завтра."""
+    assert outgoing(body) == (["В пятницу пришлю расчёт.", "Подготовлю договор."], "Согласуете?")
+
+
+def test_followup_cycle(register, monkeypatch):
+    create, _ = register
+    c, other = create(), create("second@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/agent/" + box
+    assert other.post(path, json={"question": "Сводка за сегодня"}).status_code == 404
+    assert c.post("/api/folders/" + box, json={"folder": "SENT", "enabled": True}).is_success
+    now = int(datetime.now(UTC).timestamp())
+    with engine.begin() as db:
+        db.execute(messages.update().where(messages.c.folder == "INBOX").values(received=now - 300))
+        db.execute(messages.update().where(messages.c.folder == "SENT").values(received=now - 200))
+
+    def ask(q):
+        response = c.post(path, json={"question": q})
+        assert response.is_success
+        return response.json()
+
+    assert len(ask("Кому я не ответил?")["sources"]) == 1
+    assert {s["label"] for s in ask("Письма без ответа")["sources"]} == {
+        "Ждут вашего ответа",
+        "Жду ответа",
+    }
+    waiting = ask("Кто мне до сих пор не ответил?")["sources"]
+    assert len(waiting) == 1 and "исходники" in waiting[0]["text"]
+    mid = waiting[0]["id"]
+    promise = ask("Что я обещал?")["sources"][0]
+    assert promise["id"] == mid and "Возможное" in promise["label"]
+    assert c.get("/api/memory/" + box).json() == []
+    assert any(s["id"] == mid for s in ask("Разбор недели и черновики")["sources"])
+    data = dict(
+        confirmed=True,
+        kind="mine",
+        note="Комментарии",
+        quote="Комментарии пришлю в четверг.",
+        due=(datetime.now(UTC).date() - timedelta(days=2)).isoformat(),
+    )
+    ref = c.post("/api/memory/confirm/" + mid, json=data).json()
+    assert [s["key"] for s in ask("Что я обещал?")["sources"]] == [ref]
+    assert "просрочено — 1" in ask("Сводка за сегодня")["reply"]
+    assert c.post(
+        "/api/memory/edit/" + ref,
+        json=dict(kind="mine", note="Комментарии", state="done", revision=1),
+    ).is_success
+    assert not ask("Что я обещал?")["sources"]
+
+    def incoming(uid, sender, subject, thread="0", folder="INBOX"):
+        item = dict(
+            sender=sender,
+            subject=subject,
+            thread=thread,
+            recipients="demo@example.org",
+            body="Принято.",
+            files=[],
+            received=now - 100,
+        )
+        with engine.begin() as db:
+            db.execute(messages.insert().values(**record(box, "1", uid, True, item, folder)))
+
+    incoming(20, "Анна Мирова", "Автоответ")
+    incoming(21, "Другой отправитель", "Re: Макеты")
+    incoming(22, "Анна Мирова", "Re: Макеты", thread="other")
+    incoming(23, "Анна Мирова", "Re: Макеты", folder="JUNK")
+    assert ask("Кто мне не ответил?")["sources"] == waiting
+    incoming(24, "Анна Мирова", "Re: Макеты", folder="ARCHIVE")
+    assert not ask("Кто мне не ответил?")["sources"]
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("A local report must not contact a model")
+
+    monkeypatch.setattr("backend.main.converse", unexpected)
+    result = c.post(
+        path,
+        json=dict(
+            question="Сводка за сегодня",
+            timezone_minutes=180,
+            ai=dict(consent=True, base="https://fixture.invalid", model="test"),
+        ),
+    ).json()
+    assert result["localReport"] and "Сегодня" in result["reply"]

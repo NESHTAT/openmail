@@ -1,0 +1,132 @@
+"""Build a native ZIP for the current host, including the compiled UI."""
+
+import hashlib
+import importlib
+import io
+import platform
+import subprocess
+import sys
+import sysconfig
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from package_release import private_markers
+from PyInstaller.archive.readers import CArchiveReader
+
+
+def verify_runtime(executable):
+    markers = private_markers()
+
+    def check(name, data):
+        blob = data.lower()
+        if any(s in blob or s.decode().encode("utf-16le") in blob for s in markers):
+            raise ValueError(f"Local build identity detected in {name}")
+
+    check("launcher", executable.read_bytes())
+    archive = CArchiveReader(str(executable))
+    for name in archive.toc:
+        if name.lower().endswith((".env", ".key", ".sqlite", ".db", ".eml", ".mbox", ".map")):
+            raise ValueError("Unexpected private file in application")
+        data = archive.extract(name)
+        check(name, name.encode() + data)
+        if name.lower().endswith(".pyz"):
+            modules = archive.open_embedded_archive(name)
+            for key in modules.toc:
+                check(key, modules.extract(key, raw=True) or b"")
+        elif name.endswith(".zip"):
+            with ZipFile(io.BytesIO(data)) as nested:
+                for entry in nested.namelist():
+                    check(entry, nested.read(entry))
+
+
+def public_sysconfig(work):
+    # Relocatable Python installs can embed the builder's home in build_time_vars.
+    if sys.platform == "win32":
+        return []
+    name = sysconfig._get_sysconfigdata_name()
+    values = importlib.import_module(name).build_time_vars
+    clean = {
+        k: v.replace(sys.base_prefix, "/usr/local").replace(str(Path.home()), "/opt/build")
+        if isinstance(v, str)
+        else v
+        for k, v in values.items()
+    }
+    hooks = work / "hooks"
+    pre = hooks / "pre_find_module_path"
+    pre.mkdir(parents=True, exist_ok=True)
+    (hooks / f"{name}.py").write_text(f"build_time_vars = {clean!r}\n", encoding="utf-8")
+    (pre / f"hook-{name}.py").write_text(
+        f"def pre_find_module_path(api):\n    api.search_dirs = [{str(hooks)!r}]\n",
+        encoding="utf-8",
+    )
+    return ["--additional-hooks-dir", str(hooks)]
+
+
+root = Path(__file__).resolve().parents[1]
+dist = root / "dist"
+work = dist / "build"
+work.mkdir(exist_ok=True, parents=True)
+if not (root / "web/dist/index.html").is_file():
+    sys.exit("Run npm --prefix web run build first")
+assets = [
+    "alembic.ini:.",
+    "migrations/env.py:migrations",
+    "backend/demo-scan.jpg:backend",
+    "web/dist:web/dist",
+]
+assets.extend(
+    f"migrations/versions/{p.name}:migrations/versions"
+    for p in (root / "migrations/versions").glob("*.py")
+)
+subprocess.run(
+    [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--onefile",
+        "--bootloader-ignore-signals",
+        "--clean",
+        "--noconfirm",
+        "--name",
+        "OpenMail",
+        *public_sysconfig(work),
+        "--paths",
+        str(root),
+        "--specpath",
+        str(work),
+        "--workpath",
+        str(work),
+        "--distpath",
+        str(dist),
+        "--hidden-import",
+        "uvicorn.protocols.http.h11_impl",
+        "--hidden-import",
+        "uvicorn.lifespan.on",
+        "--hidden-import",
+        "uvicorn.loops.asyncio",
+        "--hidden-import",
+        "email_validator",
+        "--exclude-module",
+        "pytest",
+        "--exclude-module",
+        "psycopg",
+        *(arg for item in assets for arg in ("--add-data", str(root / item))),
+        "scripts/desktop.py",
+    ],
+    cwd=root,
+    check=True,
+)
+system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
+arch = platform.machine().lower().replace("amd64", "x86_64")
+archive = dist / f"OpenMail-{system}-{arch}.zip"
+exe = "OpenMail.exe" if system == "Windows" else "OpenMail"
+verify_runtime(dist / exe)
+with ZipFile(archive, "w", ZIP_DEFLATED) as out:
+    for path, mode in [(dist / exe, 0o100755), (root / "LICENSE", 0o100644)]:
+        info = ZipInfo(path.name)
+        info.create_system = 3
+        info.external_attr = mode << 16
+        out.writestr(info, path.read_bytes(), compress_type=ZIP_DEFLATED)
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n")
+print(archive.name, digest)
