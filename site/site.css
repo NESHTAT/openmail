@@ -844,6 +844,9 @@ body:has(dialog[open]) {
   #screens button {
     padding-inline: 2px !important;
   }
+  #screens button:last-child {
+    grid-column: 2;
+  }
   #preview {
     height: min(48svh, 82vw);
   }

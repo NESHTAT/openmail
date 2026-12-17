@@ -39,6 +39,9 @@ compose.yaml
 desktop/mac/OpenMail.swift
 desktop/mac/Panel.swift
 desktop/mac/main.swift
+desktop/mac/pixel-rest.png
+desktop/mac/pixel-wave.png
+desktop/mac/pixel-blink.png
 docs/ARCHITECTURE.md
 docs/DATA_MODEL.md
 docs/ENGINEERING.md
@@ -52,6 +55,7 @@ docs/THIRD_PARTY_NOTICES.md
 docs/folders.png
 docs/mobile-reader.png
 docs/mobile.png
+docs/menu-bar.png
 docs/openmail-dark.svg
 docs/projects.png
 docs/search.png

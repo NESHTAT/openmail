@@ -5,7 +5,7 @@ import WebKit
 
 @MainActor
 final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
-  WKUIDelegate, WKDownloadDelegate
+  WKUIDelegate, WKDownloadDelegate, NSPopoverDelegate
 {
   let engine = Process()
   let control = Pipe()
@@ -50,6 +50,7 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
     status.button?.target = self
     status.button?.action = #selector(togglePanel)
     panel.behavior = .transient
+    panel.delegate = self
     show()
     start()
   }
@@ -245,7 +246,13 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
     refreshPanel()
   }
 
+  func popoverDidClose(_ notification: Notification) {
+    generation += 1
+    panel.contentViewController = nil
+  }
+
   func refreshPanel() {
+    generation += 1
     let request = generation
     let details = UserDefaults.standard.bool(forKey: "showSubjects")
     web.callAsyncJavaScript(
@@ -265,7 +272,9 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
         })
       self.panel.contentViewController = controller
       self.panel.contentSize = controller.view.fittingSize
-      self.panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      if !self.panel.isShown {
+        self.panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      }
     }
   }
 

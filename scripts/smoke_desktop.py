@@ -27,6 +27,9 @@ def main():
                     name,
                     contents + "MacOS/OpenMail",
                     contents + "Resources/OpenMail.icns",
+                    contents + "Resources/pixel-rest.png",
+                    contents + "Resources/pixel-wave.png",
+                    contents + "Resources/pixel-blink.png",
                     contents + "Info.plist",
                     contents + "_CodeSignature/CodeResources",
                 }
