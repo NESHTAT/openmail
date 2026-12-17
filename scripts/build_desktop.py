@@ -128,5 +128,5 @@ with ZipFile(archive, "w", ZIP_DEFLATED) as out:
         info.external_attr = mode << 16
         out.writestr(info, path.read_bytes(), compress_type=ZIP_DEFLATED)
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n")
+archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n", newline="\n")
 print(archive.name, digest)

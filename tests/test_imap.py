@@ -281,6 +281,68 @@ def test_archive_continuity(stand, register, case):
     assert c.get("/api/memory/" + box).json()[0]["due"] == note["due"]
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_bulk_archive(stand, register, duplicate):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    ids = list(range(1, 53))
+    payloads = {i: stand["message"] + str(i).encode() for i in ids}
+    stand.update(ids=ids, messages=payloads, folders=b'* LIST (\\Archive) "/" "Archive"\r\n')
+    archive = stand["archive"] = dict(stand, ids=[], messages={}, epoch=30, reads=0)
+    assert c.post("/api/folders/" + box, json=dict(folder="ARCHIVE", enabled=True)).is_success
+
+    def sync():
+        with engine.begin() as db:
+            db.execute(accounts.update().values(due=0))
+        assert worker.tick()
+        return {r["uid"]: r for r in c.get("/api/mail/" + box).json()}
+
+    for _ in range(3):
+        before = sync()
+    assert len(before) == 52
+    for i in (1, 27, 52):
+        assert c.post("/api/message/" + before[i]["id"], json=dict(draft=str(i))).is_success
+    stand["ids"] = []
+    archive["messages"] = {100 + i: payloads[i] for i in ids}
+    if duplicate:
+        archive["messages"][153] = payloads[1]
+    archive["ids"] = list(archive["messages"])
+    assert sync()[1]["draft"] == "1"
+    assert c.post("/api/message/" + before[27]["id"], json=dict(draft="updated")).is_success
+    assert sync()[27]["draft"] == "updated"
+    moved = sync()
+    assert moved[127]["draft"] == "updated" and moved[152]["draft"] == "52"
+    if duplicate:
+        moved = sync()
+        assert not moved[101]["draft"] and not moved[153]["draft"]
+    else:
+        assert archive["reads"] == 52
+        assert moved[101]["draft"] == "1"
+        assert all(moved[i + 100]["id"] == before[i]["id"] for i in ids)
+        archive["ids"] = []
+        stand["ids"] = [i + 200 for i in ids]
+        stand["messages"] = {200 + i: payloads[i] for i in ids}
+        for _ in range(3):
+            back = sync()
+        assert back[227]["draft"] == "updated"
+        assert all(back[i + 200]["id"] == before[i]["id"] for i in ids)
+
+
+def test_draft_conflict(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    message = c.get("/api/mail/" + box).json()[0]
+    url = "/api/message/" + message["id"]
+    change = dict(previous_draft=message["draft"] or "", draft="Первая вкладка")
+    assert c.post(url, json=change).is_success
+    assert c.post(url, json=change).is_success
+    assert c.post(url, json=dict(change, draft="Вторая вкладка")).status_code == 409
+    assert c.get("/api/mail/" + box).json()[0]["draft"] == change["draft"]
+    assert c.post(url, json=dict(previous_draft=change["draft"], draft="")).is_success
+
+
 def test_imap_to_draft(stand, register, monkeypatch):
     import json
 

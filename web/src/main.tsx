@@ -541,10 +541,91 @@ function threadKey(m: Message) {
   const isolated = ["JUNK", "TRASH"].includes(m.folder) ? m.folder : "mail";
   return JSON.stringify([m.account, isolated, m.thread || m.id]);
 }
+type PendingDraft = {
+  text: string;
+  base: string;
+  account: string;
+  timer?: number;
+  saving?: boolean;
+  error?: string;
+};
+
+// Keep one writer per message across folder and account switches.
+function useDrafts(email: string) {
+  const pending = useRef(new Map<string, PendingDraft>());
+  const [, render] = useState(0);
+  const refresh = () => render((n) => n + 1);
+  useEffect(() => {
+    const queue = pending.current;
+    function warn(e: BeforeUnloadEvent) {
+      if (queue.size) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      for (const draft of queue.values()) window.clearTimeout(draft.timer);
+      queue.clear();
+    };
+  }, []);
+
+  async function save(id: string) {
+    const d = pending.current.get(id);
+    if (!d || d.saving) return;
+    window.clearTimeout(d.timer);
+    d.timer = undefined;
+    d.saving = true;
+    d.error = undefined;
+    refresh();
+    const text = d.text;
+    try {
+      await api("message/" + id, { draft: text, previous_draft: d.base });
+      if (pending.current.get(id) !== d) return;
+      d.base = text;
+      const queryKey = ["mail", email, d.account];
+      await client.cancelQueries({ queryKey });
+      client.setQueryData<Message[]>(queryKey, (rows) =>
+        rows?.map((row) => (row.id === id ? { ...row, draft: text } : row)),
+      );
+      if (d.text === text) {
+        window.clearTimeout(d.timer);
+        pending.current.delete(id);
+      }
+    } catch (e) {
+      d.error = e instanceof Error ? e.message : "Ошибка соединения";
+    } finally {
+      d.saving = false;
+      refresh();
+      if (d.timer !== undefined && !d.error) {
+        window.clearTimeout(d.timer);
+        d.timer = window.setTimeout(() => save(id), 750);
+      }
+    }
+  }
+  function update(m: Message, text: string, auto = false) {
+    const d: PendingDraft = pending.current.get(m.id) ?? {
+      base: m.draft || "",
+      account: m.account,
+      text,
+    };
+    window.clearTimeout(d.timer);
+    d.text = text;
+    d.error = undefined;
+    d.timer = auto ? window.setTimeout(() => save(m.id), 750) : undefined;
+    if (!d.saving && d.base === text) {
+      window.clearTimeout(d.timer);
+      pending.current.delete(m.id);
+    } else pending.current.set(m.id, d);
+    refresh();
+  }
+  return { get: (id: string) => pending.current.get(id), update, save };
+}
+
 function Reader({
   m,
-  draft,
-  set,
+  drafts,
   me,
   thread,
   open,
@@ -552,8 +633,7 @@ function Reader({
   onForget,
 }: {
   m: Message;
-  draft: string;
-  set: (text: string) => void;
+  drafts: ReturnType<typeof useDrafts>;
   me: Me;
   thread: Message[];
   open: (id: string) => void;
@@ -562,6 +642,9 @@ function Reader({
 }) {
   const { run, busy } = useAction();
   const edit = (b: unknown) => run(() => api("message/" + m.id, b));
+  const pending = drafts.get(m.id);
+  const draft = pending?.text ?? m.draft ?? "";
+  const set = (text: string) => drafts.update(m, text);
   const { analysis: x } = m;
   return (
     <article className="reader">
@@ -752,16 +835,27 @@ function Reader({
         <textarea
           aria-label="Черновик"
           value={draft}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => drafts.update(m, e.target.value, true)}
+          maxLength={12000}
           rows={5}
         />
         <button
           className="primary"
-          disabled={busy || draft === (m.draft || "")}
-          onClick={() => edit({ draft })}
+          disabled={busy || !pending || pending.saving}
+          onClick={() => drafts.save(m.id)}
         >
-          {draft && draft === m.draft ? "Сохранено" : "Сохранить черновик"}
+          {pending?.saving
+            ? "Сохраняю…"
+            : pending?.error
+              ? "Повторить сохранение"
+              : !pending && draft
+                ? "Сохранено"
+                : "Сохранить черновик"}
         </button>
+        {pending?.error && <p role="alert">Не сохранено. {pending.error}</p>}
+        {pending?.timer !== undefined && !pending.error && (
+          <small role="status">Автосохранение…</small>
+        )}
       </section>
     </article>
   );
@@ -796,6 +890,7 @@ const tools = ["Сегодня", "Память"];
 const syncing = (a: Account) =>
   ["Загрузка", "Синхронизация", "В очереди"].includes(a.state);
 function Workspace({
+  drafts,
   me,
   a,
   controls,
@@ -807,6 +902,7 @@ function Workspace({
   controls: React.ReactNode;
   choose: (id: string) => void;
   initialPage: string;
+  drafts: ReturnType<typeof useDrafts>;
 }) {
   const {
     data: list = [],
@@ -886,10 +982,6 @@ function Workspace({
     read(false);
   }
   const [revision, reset] = useState(0);
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  function updateDraft(id: string, text: string) {
-    setEdits((old) => ({ ...old, [id]: text }));
-  }
   const reader = useRef<HTMLDivElement>(null);
   function open(id: string, part?: number) {
     if (part === undefined)
@@ -1466,8 +1558,7 @@ function Workspace({
                 <Reader
                   key={selected.id}
                   m={selected}
-                  draft={edits[selected.id] ?? selected.draft ?? ""}
-                  set={(text) => updateDraft(selected.id, text)}
+                  drafts={drafts}
                   me={me}
                   thread={grouped.get(threadKey(selected))!}
                   open={open}
@@ -1497,7 +1588,7 @@ function Workspace({
           reviewDraft={(id, text) => {
             const message = contextList.find((m) => m.id === id);
             if (!message) return;
-            const existing = edits[id] ?? message.draft;
+            const existing = drafts.get(id)?.text ?? message.draft;
             if (
               existing &&
               existing !== text &&
@@ -1506,7 +1597,7 @@ function Workspace({
               )
             )
               return;
-            updateDraft(id, text);
+            drafts.update(message, text);
             setChat(false);
             toggle(true);
             showSource(id);
@@ -1527,6 +1618,7 @@ function Workspace({
   );
 }
 function Cabinet({ me }: { me: Me }) {
+  const drafts = useDrafts(me.email);
   const setup = location.search === "?setup=groq";
   const requested = new URLSearchParams(location.search).get("mailbox");
   const first =
@@ -1608,6 +1700,7 @@ function Cabinet({ me }: { me: Me }) {
       )}
       {a ? (
         <Workspace
+          drafts={drafts}
           key={id}
           a={a}
           me={me}
