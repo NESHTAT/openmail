@@ -42,6 +42,7 @@ for name in [
     "docs/workspace.png",
     "docs/projects.png",
     "docs/search.png",
+    "docs/compose.png",
     "docs/workspace-dark.png",
     "docs/mobile.png",
     "docs/mobile-reader.png",

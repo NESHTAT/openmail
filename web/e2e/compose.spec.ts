@@ -1,0 +1,82 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+
+test("Новое письмо: форматирование, вложение, конфликт правок и EML", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    const box = await (await post("accounts", { demo: true })).json();
+    const click = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await page.goto(origin + "/app");
+    await click("Написать");
+    const dialog = page.getByRole("dialog", { name: "Новое письмо" });
+    await dialog.getByLabel("Кому").fill("anna@example.org");
+    await dialog.getByLabel("Тема").fill("План обсуждения");
+    const body = dialog.getByLabel("Текст письма");
+    await body.fill("Прилагаю документ");
+    await body.selectText();
+    await click("Полужирный");
+    await expect(body.locator("b,strong")).toHaveText("Прилагаю документ");
+    await click("Проверить с Пикселем");
+    await expect(dialog).toContainText("Вы упомянули вложение");
+    const files = await page.evaluateHandle(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(["123"], "План.txt", { type: "text/plain" }));
+      return data;
+    });
+    await body.dispatchEvent("drop", { dataTransfer: files });
+    await expect(dialog).toContainText("План.txt");
+    await expect(dialog.getByRole("status")).toHaveText("Сохранено");
+    await click("Сохранить и закрыть");
+    await click("Черновики");
+    await page.locator(".letters").getByText("План обсуждения").click();
+    await expect(body.locator("b,strong")).toHaveText("Прилагаю документ");
+    await expect(dialog).toContainText("План.txt");
+    const download = page.waitForEvent("download");
+    await click("Скачать EML");
+    expect((await download).suggestedFilename()).toBe("OpenMail.eml");
+    const [row] = await (
+      await page.request.get(origin + "/api/letters/" + box)
+    ).json();
+    expect(
+      (
+        await post(`letters/${box}/${row.id}`, {
+          revision: row.revision,
+          content: { subject: "Другой текст", html: "Правки" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await dialog.getByLabel("Тема").fill("Новая версия");
+    await click("Сохранить и закрыть");
+    await expect(dialog.getByRole("alert")).toContainText("изменён");
+    await click("Сохранить как копию");
+    await expect(dialog.getByRole("status")).toHaveText("Сохранено");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await click("Сохранить и закрыть");
+    await expect(page.locator(".letters")).toContainText("Другой текст");
+    await expect(page.locator(".letters")).toContainText("Новая версия");
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});

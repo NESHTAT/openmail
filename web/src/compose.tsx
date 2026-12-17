@@ -1,0 +1,594 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import DOMPurify from "dompurify";
+import {
+  Bold,
+  Italic,
+  Underline,
+  Link,
+  List,
+  Table,
+  Paperclip,
+  ImagePlus,
+  X,
+  Download,
+  Trash2,
+  Sparkles,
+} from "lucide-react";
+import { api, client } from "./client";
+import { Templates } from "./templates";
+import type { Message } from "./main";
+import "./compose.css";
+
+type Summary = { id: string; subject: string; updated: number };
+type FileItem = { name: string; image: string; data: string };
+type Content = {
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  html: string;
+};
+type Draft = {
+  id: string;
+  revision: number;
+  content: Content;
+  files: FileItem[];
+};
+type Props = {
+  account: string;
+  login: string;
+  id: string;
+  mail: Message[];
+  close: () => void;
+};
+const empty: Draft = {
+  id: "new",
+  revision: 0,
+  content: { to: "", cc: "", bcc: "", subject: "", html: "" },
+  files: [],
+};
+const clean = (html: string) =>
+  DOMPurify.sanitize(html, {
+    ALLOWED_TAGS:
+      "p div br b i u strong em a ul ol li table tbody thead tr th td blockquote".split(
+        " ",
+      ),
+    ALLOWED_ATTR: ["href"],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+    ALLOWED_URI_REGEXP: /^https?:\/\//i,
+  });
+const path = (account: string) => "letters/" + account;
+export function useLetters(account: string) {
+  return useQuery<Summary[]>({
+    queryKey: ["letters", account],
+    queryFn: () => api(path(account)),
+    gcTime: 0,
+  });
+}
+export function Composer(props: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const query = useQuery<Draft>({
+    queryKey: ["letter", props.account, props.id],
+    queryFn: () => api(path(props.account) + "/" + props.id),
+    enabled: props.id !== "new",
+    gcTime: 0,
+    staleTime: "static",
+    refetchInterval: false,
+  });
+  const initial = props.id === "new" ? empty : query.data;
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="composer"
+      aria-label="Новое письмо"
+      onCancel={(e) => {
+        e.preventDefault();
+        dialog.current
+          ?.querySelector<HTMLButtonElement>(".close-letter")
+          ?.click();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      {initial ? (
+        <Editor {...props} initial={initial} />
+      ) : (
+        <>
+          <p>{query.isError ? "Черновик недоступен." : "Открываю черновик…"}</p>
+          <button className="close-letter" onClick={props.close}>
+            Закрыть
+          </button>
+        </>
+      )}
+    </dialog>
+  );
+}
+
+function readFile(file: File, image: boolean): Promise<FileItem> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(Error("Не удалось прочитать файл."));
+    reader.onload = () =>
+      resolve({
+        name: file.name,
+        image: image ? file.type.slice(6) : "",
+        data: String(reader.result).split(",")[1],
+      });
+    reader.readAsDataURL(file);
+  });
+}
+const bytes = (file: FileItem) =>
+  (file.data.length * 3) / 4 - (file.data.match(/=*$/)?.[0].length ?? 0);
+const failure = (error: unknown) =>
+  error instanceof Error ? error.message : "Ошибка сохранения.";
+
+function Editor({
+  account,
+  login,
+  initial,
+  mail,
+  close,
+}: Props & { initial: Draft }) {
+  const editor = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const pictures = useRef<HTMLInputElement>(null);
+  const [content, show] = useState(initial.content);
+  const [files, list] = useState(initial.files);
+  const [status, tell] = useState(initial.revision ? "Сохранено" : "");
+  const [error, warn] = useState("");
+  const [busy, lock] = useState(false);
+  const [text, updateText] = useState("");
+  const [tips, review] = useState(false);
+  const current = useRef(initial);
+  const saved = useRef(initial);
+  const timer = useRef<number>(undefined);
+  const pending = useRef<Promise<boolean> | null>(null);
+  const reading = useRef(false);
+  const base = path(account) + "/";
+  const refresh = () =>
+    client.invalidateQueries({ queryKey: ["letters", account] });
+  useEffect(() => {
+    const node = editor.current!;
+    node.innerHTML = clean(initial.content.html);
+    updateText(node.innerText);
+    function prevent(e: BeforeUnloadEvent) {
+      if (current.current !== saved.current || reading.current) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    }
+    window.addEventListener("beforeunload", prevent);
+    return () => {
+      window.clearTimeout(timer.current);
+      window.removeEventListener("beforeunload", prevent);
+    };
+  }, []);
+  async function flush(): Promise<boolean> {
+    window.clearTimeout(timer.current);
+    if (pending.current) return pending.current;
+    pending.current = (async () => {
+      try {
+        while (current.current !== saved.current) {
+          const next = current.current;
+          if (next.content.html.length > 40000)
+            throw Error(
+              "Сократите текст или форматирование до 40 000 символов HTML.",
+            );
+          tell("Сохраняю…");
+          const result = await api(base + saved.current.id, {
+            revision: saved.current.revision,
+            content: next.content,
+            files: next.files === saved.current.files ? undefined : next.files,
+          });
+          const version = { ...next, ...result };
+          saved.current = version;
+          if (next === current.current) current.current = version;
+          void refresh();
+        }
+        tell("Сохранено");
+        warn("");
+        return true;
+      } catch (e) {
+        warn(failure(e));
+        tell("Не сохранено");
+        return false;
+      }
+    })();
+    try {
+      return await pending.current;
+    } finally {
+      pending.current = null;
+    }
+  }
+  function change(patch: Partial<Content>, attachments?: FileItem[]) {
+    const next = {
+      ...current.current,
+      content: { ...current.current.content, ...patch },
+      files: attachments ?? current.current.files,
+    };
+    current.current = next;
+    show(next.content);
+    list(next.files);
+    tell("Есть изменения");
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void flush(), 750);
+  }
+  function capture() {
+    const node = editor.current!;
+    updateText(node.innerText);
+    change({ html: clean(node.innerHTML) });
+  }
+  function command(name: string, value?: string) {
+    editor.current!.focus();
+    document.execCommand(name, false, value);
+    capture();
+  }
+  async function attach(batch: File[], image = false) {
+    if (!batch.length || reading.current || busy) return;
+    if (
+      batch.length + files.length > 10 ||
+      files.reduce((n, f) => n + bytes(f), 0) +
+        batch.reduce((n, f) => n + f.size, 0) >
+        5 * 1024 * 1024
+    ) {
+      warn("До 10 файлов общим размером до 5 МБ.");
+      return;
+    }
+    if (
+      batch.some((f) => f.name.length > 200 || /[\\/\x00-\x1f]/.test(f.name))
+    ) {
+      warn("Проверьте имена файлов (до 200 символов).");
+      return;
+    }
+    if (
+      image &&
+      batch.some((f) => !["image/png", "image/jpeg"].includes(f.type))
+    ) {
+      warn("Выберите PNG или JPEG.");
+      return;
+    }
+    reading.current = true;
+    lock(true);
+    try {
+      change({}, [
+        ...files,
+        ...(await Promise.all(batch.map((file) => readFile(file, image)))),
+      ]);
+      warn("");
+    } catch (e) {
+      warn(failure(e));
+    } finally {
+      reading.current = false;
+      lock(false);
+    }
+  }
+  async function finish(action: "close" | "download" | "delete") {
+    if (busy) return;
+    lock(true);
+    try {
+      if (action === "delete") {
+        if (!confirm("Удалить этот черновик вместе с вложениями?")) return;
+        window.clearTimeout(timer.current);
+        if (pending.current) await pending.current;
+        const { id, revision } = saved.current;
+        if (revision)
+          await api(`${base}${id}/delete?revision=${revision}`, null);
+        void refresh();
+        close();
+        return;
+      }
+      if (current.current !== saved.current && !(await flush())) return;
+      if (action === "close") {
+        close();
+        return;
+      }
+      const { id, revision } = saved.current;
+      const response = await fetch(
+        `/api/${base}${id}/draft.eml?revision=${revision}`,
+      );
+      if (!response.ok)
+        throw Error(
+          (await response.json()).detail || "Не удалось скачать письмо.",
+        );
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = "OpenMail.eml";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (e) {
+      warn(failure(e));
+    } finally {
+      lock(false);
+    }
+  }
+  const contacts = new Map<string, string>();
+  for (const message of mail) {
+    for (const [key, name] of Object.entries(message.contacts ?? {})) {
+      if (key.includes("@") && !contacts.get(key)) contacts.set(key, name);
+    }
+  }
+  const address = content.to.trim().toLowerCase();
+  const suggestions = [
+    !address && "Добавьте получателя.",
+    !content.subject.trim() && "Укажите тему письма.",
+    !text.trim() && "Напишите текст письма.",
+    !files.length &&
+      /вложени|прикреп|прилага|во влож/i.test(text) &&
+      "Вы упомянули вложение. Проверьте, добавлен ли файл.",
+    content.bcc &&
+      "Адреса скрытой копии видны в файле EML. Не пересылайте сам файл.",
+  ].filter(Boolean);
+  return (
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        void attach(Array.from(e.dataTransfer.files));
+      }}
+    >
+      <header>
+        <h2>Новое письмо</h2>
+        <small role="status">{status}</small>
+        <button
+          className="close-letter"
+          aria-label="Закрыть редактор"
+          disabled={busy}
+          onClick={() => finish("close")}
+        >
+          <X />
+        </button>
+      </header>
+      <fieldset disabled={busy}>
+        <small>Ящик: {login}</small>
+        {(["to", "cc", "bcc", "subject"] as const).map((key, i) => (
+          <label className="letter-line" key={key}>
+            {["Кому", "Копия", "Скрытая копия", "Тема"][i]}
+            <input
+              value={content[key]}
+              maxLength={500}
+              placeholder={i === 0 ? "Адреса через запятую" : ""}
+              list={i < 3 ? "letter-contacts" : undefined}
+              onChange={(e) => change({ [key]: e.target.value })}
+            />
+          </label>
+        ))}
+        <datalist id="letter-contacts">
+          {Array.from(contacts.keys()).map((k) => (
+            <option key={k} value={k}>
+              {contacts.get(k)}
+            </option>
+          ))}
+        </datalist>
+        <div className="letter-buttons" onMouseDown={(e) => e.preventDefault()}>
+          {(
+            [
+              ["bold", "Полужирный", Bold],
+              ["italic", "Курсив", Italic],
+              ["underline", "Подчёркнутый", Underline],
+              ["insertUnorderedList", "Список", List],
+            ] as const
+          ).map(([cmd, label, Icon]) => (
+            <button
+              key={cmd}
+              title={label}
+              aria-label={label}
+              onClick={() => command(cmd)}
+            >
+              <Icon />
+            </button>
+          ))}
+          <button
+            aria-label="Ссылка"
+            title="Ссылка"
+            onClick={() => {
+              const href = prompt("Адрес ссылки (https://…)");
+              if (!href) return;
+              if (!/^https?:\/\/[^\s]+$/i.test(href)) {
+                warn("Для ссылки нужен адрес http:// или https://");
+                return;
+              }
+              const anchor = document.createElement("a");
+              anchor.href = href;
+              anchor.textContent = window.getSelection()?.toString() || href;
+              command("insertHTML", anchor.outerHTML);
+            }}
+          >
+            <Link />
+          </button>
+          <button
+            aria-label="Таблица"
+            title="Таблица 2 × 2"
+            onClick={() =>
+              command(
+                "insertHTML",
+                "<table><tbody><tr><td><br></td><td><br></td></tr><tr><td><br></td><td><br></td></tr></tbody></table><p><br></p>",
+              )
+            }
+          >
+            <Table />
+          </button>
+          <button
+            aria-label="Изображение"
+            title="Изображение под текстом"
+            onClick={() => pictures.current?.click()}
+          >
+            <ImagePlus />
+          </button>
+          <button
+            aria-label="Прикрепить файл"
+            title="Прикрепить файл"
+            onClick={() => picker.current?.click()}
+          >
+            <Paperclip />
+          </button>
+          <button aria-pressed={tips} onClick={() => review(!tips)}>
+            <Sparkles /> Проверить с Пикселем
+          </button>
+        </div>
+        <div
+          className="letter-body"
+          role="textbox"
+          aria-multiline="true"
+          aria-label="Текст письма"
+          ref={editor}
+          contentEditable={!busy}
+          onInput={capture}
+          onPaste={(e) => {
+            e.preventDefault();
+            command("insertText", e.clipboardData.getData("text/plain"));
+          }}
+        />
+        {files.map((file, i) => (
+          <div className="letter-file" key={i}>
+            {file.image && (
+              <img
+                alt={file.name}
+                src={`data:image/${file.image};base64,${file.data}`}
+              />
+            )}
+            <span>
+              {file.name} · {Math.ceil(bytes(file) / 1024)} КБ
+            </span>
+            <button
+              aria-label={`Убрать ${file.name}`}
+              onClick={() =>
+                change(
+                  {},
+                  files.filter((_, index) => index !== i),
+                )
+              }
+            >
+              <X />
+            </button>
+          </div>
+        ))}
+        <input
+          hidden
+          ref={picker}
+          type="file"
+          multiple
+          onChange={(e) => {
+            void attach(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }}
+        />
+        <input
+          hidden
+          ref={pictures}
+          type="file"
+          accept="image/png,image/jpeg"
+          multiple
+          onChange={(e) => {
+            void attach(Array.from(e.target.files ?? []), true);
+            e.target.value = "";
+          }}
+        />
+        <small>
+          Перетащите до 10 файлов, всего до 5 МБ. Изображения через кнопку
+          «Изображение» появятся под текстом.
+        </small>
+        {tips && (
+          <div className="letter-review">
+            <strong>Пиксель · локальная проверка</strong>
+            {suggestions.length ? (
+              suggestions.map((item) => <p key={String(item)}>{item}</p>)
+            ) : (
+              <p>
+                Адресат, тема и текст заполнены. Проверьте адреса и содержание
+                перед отправкой.
+              </p>
+            )}
+          </div>
+        )}
+        <Templates
+          message={{
+            account,
+            subject: content.subject,
+            contacts: { [address]: contacts.get(address) ?? "" },
+          }}
+          draft={text}
+          insert={(value, replace) => {
+            const node = editor.current!;
+            if (replace || !text) node.innerText = value;
+            else if (value.startsWith(text)) {
+              const part = document.createElement("div");
+              part.innerText = value.slice(text.length).replace(/^\n/, "");
+              node.append(part);
+            } else if (
+              confirm(
+                "Для переноса подписи потребуется заменить форматирование простым текстом. Продолжить?",
+              )
+            )
+              node.innerText = value;
+            capture();
+          }}
+        />
+        {content.bcc && (
+          <small>
+            Адреса скрытой копии включены в EML. Не пересылайте сам файл.
+          </small>
+        )}
+        <div className="letter-buttons">
+          <button
+            className="primary"
+            disabled={
+              !initial.revision &&
+              !content.html &&
+              !content.subject &&
+              !files.length &&
+              !content.to
+            }
+            onClick={() => finish("download")}
+          >
+            <Download /> Скачать EML
+          </button>
+          <button onClick={() => finish("close")}>Сохранить и закрыть</button>
+          <button
+            aria-label="Удалить черновик"
+            onClick={() => finish("delete")}
+          >
+            <Trash2 />
+          </button>
+        </div>
+        <small>
+          Для отправки откройте файл в почтовом клиенте и выберите отправителя.
+        </small>
+      </fieldset>
+      {error && (
+        <div role="alert">
+          {error}
+          {current.current !== saved.current && (
+            <div className="letter-buttons">
+              <button disabled={busy} onClick={() => flush()}>
+                Повторить
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  saved.current = empty;
+                  void flush();
+                }}
+              >
+                Сохранить как копию
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (confirm("Потерять несохранённые изменения?")) close();
+                }}
+              >
+                Закрыть без сохранения
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

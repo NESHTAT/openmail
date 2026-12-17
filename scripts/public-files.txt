@@ -19,6 +19,7 @@ backend/agent.py
 backend/attachments.py
 backend/auth.py
 backend/calendar.py
+backend/compose.py
 backend/connector.py
 backend/db.py
 backend/demo-scan.jpg
@@ -51,11 +52,13 @@ docs/mobile.png
 docs/openmail-dark.svg
 docs/projects.png
 docs/search.png
+docs/compose.png
 docs/workspace-dark.png
 docs/workspace.png
 migrations/env.py
 migrations/script.py.mako
 migrations/versions/172cf1cb554c_documents.py
+migrations/versions/017ac20ac126_letters.py
 migrations/versions/2fd64199c770_mail_oauth.py
 migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py
@@ -98,6 +101,7 @@ site/sphere.webp
 tests/conftest.py
 tests/corpus.json
 tests/test_calendar.py
+tests/test_compose.py
 tests/test_chat.py
 tests/test_contacts.py
 tests/test_documents.py
@@ -119,6 +123,7 @@ uv.lock
 web/art/postmaster.mjs
 web/e2e/access.spec.ts
 web/e2e/calendar.spec.ts
+web/e2e/compose.spec.ts
 web/e2e/chat-consent.spec.ts
 web/e2e/contacts.spec.ts
 web/e2e/folders.spec.ts
@@ -147,6 +152,8 @@ web/public/postmaster.webp
 web/src/auth.css
 web/src/auth.tsx
 web/src/calendar.tsx
+web/src/compose.tsx
+web/src/compose.css
 web/src/category-picker.tsx
 web/src/chat.css
 web/src/chat.tsx

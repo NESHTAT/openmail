@@ -18,6 +18,7 @@ import {
   Inbox,
   Mail,
   MailPlus,
+  PenLine,
   Mic,
   MessageCircleReply,
   PanelLeftClose,
@@ -53,6 +54,7 @@ const groups = [
   [
     "Почта",
     [
+      ["compose", "Написать", PenLine],
       ["Все", "Входящие", Inbox],
       ["Общая лента", "Общая лента", Mails],
       ["Новые", "Непрочитанные", Mail],

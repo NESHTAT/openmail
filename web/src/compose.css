@@ -1,0 +1,102 @@
+dialog.composer {
+  width: min(760px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  background: var(--panel);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 0 clamp(12px, 3vw, 26px) 20px;
+  overflow-wrap: anywhere;
+}
+.composer::backdrop {
+  background: #10203866;
+}
+.composer header,
+.letter-line,
+.letter-buttons,
+.letter-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.composer header {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+  padding: 12px 0;
+}
+.composer h2 {
+  margin: 0 auto 0 0;
+  font-size: 19px;
+}
+.composer fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.letter-line {
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+}
+.letter-line input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: CanvasText;
+}
+.letter-buttons {
+  flex-wrap: wrap;
+}
+.letter-buttons button {
+  padding: 7px;
+}
+.composer svg {
+  width: 18px;
+  height: 18px;
+}
+.letter-body {
+  min-height: 180px;
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 12px;
+  line-height: 1.55;
+}
+.letter-body table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.letter-body td,
+.letter-body th {
+  padding: 6px;
+  border: 1px solid var(--soft);
+}
+.letter-file {
+  flex-wrap: wrap;
+}
+.letter-file img {
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  flex-basis: 100%;
+}
+.letter-review,
+.composer [role="alert"] {
+  padding: 12px;
+  background: var(--tint);
+  border-radius: 10px;
+}
+.composer [role="alert"] {
+  position: sticky;
+  bottom: 0;
+}
+.composer input[hidden] {
+  display: none;
+}
