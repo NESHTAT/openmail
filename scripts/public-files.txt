@@ -56,6 +56,7 @@ migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py
 migrations/versions/62be5ad1aa18_chat_consent.py
 migrations/versions/8c46a921e712_archive_identity.py
+migrations/versions/91dc2b805f31_move_candidates.py
 migrations/versions/91dcb23151a2_user_models.py
 migrations/versions/df76ae9ed385_confirmed_memory.py
 pyproject.toml

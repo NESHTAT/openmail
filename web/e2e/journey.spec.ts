@@ -148,8 +148,14 @@ test("Регистрация без SMTP → onboarding → task → draft → r
     .filter({ hasText: "Сверить экраны" })
     .click();
   await expect(page.locator("article h2")).toContainText("Орбита");
-  await page.getByLabel("Черновик", { exact: true }).fill("Спасибо за макеты!");
-  await click("Сохранить черновик");
+  const draft = page.getByLabel("Черновик", { exact: true });
+  await page.route("**/api/message/*", (route) => route.abort(), { times: 1 });
+  await draft.fill("Проверю макеты");
+  await expect(page.getByText(/Не сохранено\./)).toBeVisible();
+  await expect(draft).toHaveValue("Проверю макеты");
+  await click("Повторить сохранение");
+  await expect(page.getByText("Сохранено")).toBeVisible();
+  await draft.fill("Спасибо за макеты!");
   await expect(page.getByText("Сохранено")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Черновик", { exact: true })).toHaveValue(

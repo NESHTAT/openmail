@@ -59,6 +59,8 @@ def tick():
         pending = False
         added = 0
         scans = {}
+        archive_enabled = folders.get("ARCHIVE") not in (None, "off")
+        candidates = dict(row.move_candidates or {}) if archive_enabled else {}
         for folder in ["INBOX", *folders]:
             if folders.get(folder) == "off":
                 continue
@@ -79,11 +81,10 @@ def tick():
                 recheck = {
                     key
                     for key, r in known.items()
-                    if r.mime_sha256 is None
-                    and folder in ("INBOX", "ARCHIVE")
-                    and folders.get("ARCHIVE") not in (None, "off")
+                    if r.mime_sha256 is None and folder in ("INBOX", "ARCHIVE") and archive_enabled
                 }
-                snapshot = client.snapshot(row.days, set(known), folder, deadline, recheck)
+                staged = {(e, uid) for e, uid, _ in candidates.get(folder, [])}
+                snapshot = client.snapshot(row.days, set(known) | staged, folder, deadline, recheck)
             except AuthorizationExpired:
                 raise
             except Exception as exc:
@@ -101,9 +102,13 @@ def tick():
                 return True
             # No IMAP calls under the lock. A move and both folder snapshots
             # must commit together, or a stale worker could delete local edits.
-            if folders.get("ARCHIVE") not in (None, "off"):
-                preserve_moves(c, row.id, scans)
+            if archive_enabled:
+                preserve_moves(c, row.id, scans, candidates)
             for folder, scan in scans.items():
+                # Deferred rows are already downloaded. Only unseen UIDs should
+                # schedule another immediate fetch (not a missing Archive).
+                for _, uid, _ in candidates.get(folder, []):
+                    scan[2].pop(uid, None)
                 pending |= reconcile(c, row.id, folder, *scan)
                 added += sum((scan[1], uid) not in scan[0] for uid in scan[3])
             c.execute(
@@ -111,6 +116,7 @@ def tick():
                 .where(guard)
                 .values(
                     folders=folders,
+                    move_candidates=candidates,
                     state="Загрузка" if pending else "Готово",
                     due=now() + (3 if pending else 900),
                     last_sync=now(),
@@ -140,18 +146,29 @@ def tick():
     return True
 
 
-def preserve_moves(c, account, scans):
+def preserve_moves(c, account, scans, candidates):
     """Keep the original row and its foreign keys for unambiguous folder changes."""
     counts = Counter()
     missing = {}
     arrivals = {}
     incomplete = set()
+    cached = {}
     for folder in ("INBOX", "ARCHIVE"):
         if folder not in scans:
             incomplete.add(folder)
             continue
         known, epoch, flags, fresh, retained = scans[folder]
-        if any((epoch, uid) not in known and uid not in fresh for uid in flags):
+        # A UID is immutable within its folder and UIDVALIDITY. Cache only the
+        # digest until later batches have ruled out duplicates, never a body.
+        cached[folder] = {
+            uid: digest
+            for old, uid, digest in candidates.pop(folder, [])
+            if old == epoch and uid in flags and (epoch, uid) not in known
+        }
+        if any(
+            (epoch, uid) not in known and uid not in fresh and uid not in cached[folder]
+            for uid in flags
+        ):
             incomplete.add(folder)
         for (old, uid), row in known.items():
             if not row.mime_sha256:
@@ -159,34 +176,39 @@ def preserve_moves(c, account, scans):
             counts[row.mime_sha256] += 1
             if old == epoch and uid not in flags and uid not in retained:
                 missing[row.mime_sha256] = (folder, (old, uid), row)
-        for uid, item in fresh.items():
-            digest = item.get("mime_sha256")
+        digests = {uid: item.get("mime_sha256") for uid, item in fresh.items()}
+        for uid, digest in (cached[folder] | digests).items():
             if digest:
                 counts[digest] += 1
                 if (epoch, uid) not in known:
                     arrivals[digest] = (folder, uid)
 
-    # A missing destination or the 25-message batch limit isn't proof of deletion.
+    # Keep the original row editable while its destination is being scanned.
     for src, dst in (("INBOX", "ARCHIVE"), ("ARCHIVE", "INBOX")):
-        if src in scans and dst in incomplete:
+        if src in scans and incomplete:
             known, epoch, flags, _, _ = scans[src]
             for key in list(known):
                 if key[0] == epoch and key[1] not in flags:
                     del known[key]
+            if dst not in scans:
+                candidates[src] = [(epoch, uid, digest) for uid, digest in cached[src].items()]
 
     for digest in missing.keys() & arrivals.keys():
         src, key, row = missing[digest]
         dst, uid = arrivals[digest]
-        if src == dst or dst in incomplete or counts[digest] != 2:
+        if src == dst or counts[digest] != 2:
             continue
         known, epoch, flags, fresh, _ = scans[dst]
+        fresh.pop(uid, None)
+        if incomplete:
+            candidates.setdefault(dst, []).append((epoch, uid, digest))
+            continue
         state = c.execute(
-            select(m.c.analysis, m.c.task)
+            select(m.c.analysis, m.c.task, m.c.subject, m.c.body)
             .where(m.c.account == account, m.c.id == row.id)
             .with_for_update()
         ).one()
-        item = fresh.pop(uid)
-        analysis = analyze(item["subject"], item["body"])
+        analysis = analyze(state.subject, state.body)
         if dst == "ARCHIVE":
             analysis.update(reply=False, requests=[])
         if "ai" in state.analysis:

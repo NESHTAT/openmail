@@ -365,7 +365,13 @@ def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
         c.execute(
             a.update()
             .where(a.c.id == id, a.c.owner == u.id)
-            .values(folders=folders, lease=None, due=now(), state="В очереди")
+            .values(
+                folders=folders,
+                lease=None,
+                due=now(),
+                state="В очереди",
+                **({"move_candidates": {}} if b.folder == "ARCHIVE" else {}),
+            )
         )
 
 
@@ -392,6 +398,7 @@ def source(c, id, u):
 class Edit(BaseModel):
     task: Literal["принято", "отклонено", "выполнено", "отменено"] | None = None
     draft: str | None = Field(default=None, max_length=12000)
+    previous_draft: str | None = Field(default=None, max_length=12000)
     category: str | None = None
 
 
@@ -399,7 +406,7 @@ class Edit(BaseModel):
 def edit(id: str, b: Edit, u=Depends(user)):
     with engine.begin() as c:
         row = source(c, id, u)
-        changes = b.model_dump(exclude_none=True)
+        changes = b.model_dump(exclude_none=True, exclude={"previous_draft"})
         if not changes or (b.category is not None and b.category not in categories):
             raise HTTPException(400)
         if b.task and b.task not in {
@@ -407,7 +414,18 @@ def edit(id: str, b: Edit, u=Depends(user)):
             "принято": ["выполнено", "отменено"],
         }.get(row.task, []):
             raise HTTPException(409)
-        result = c.execute(m.update().where(m.c.id == id, m.c.task == row.task).values(**changes))
+        update = m.update().where(m.c.id == id, m.c.task == row.task)
+        if b.previous_draft is not None:
+            if set(changes) != {"draft"}:
+                raise HTTPException(400)
+            if (row.draft or "") == b.draft:
+                return
+            if (row.draft or "") != b.previous_draft:
+                raise HTTPException(
+                    409, "Черновик изменён в другой вкладке. Скопируйте текст и обновите страницу."
+                )
+            update = update.where(m.c.draft == row.draft)
+        result = c.execute(update.values(**changes))
         if not result.rowcount:
             raise HTTPException(409)
 

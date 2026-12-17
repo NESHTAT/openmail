@@ -74,6 +74,7 @@ accounts = Table(
     C("login", T),
     C("oauth", T),
     C("folders", JSON),
+    C("move_candidates", JSON),
     C("secret", T),
     C("days", I),
     C("state", T),
