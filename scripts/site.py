@@ -67,7 +67,7 @@ if args.released:
         platforms = [
             ("macOS", "Apple Silicon", "macOS-arm64", "dmg"),
             ("Windows", "x64", "Windows-x86_64", "zip"),
-            ("Linux", "x64", "Linux-x86_64", "zip"),
+            ("Linux", "Ubuntu 24.04 · x64", "Linux-x86_64", "deb"),
         ]
         links = (
             f'<div class="release-version">OpenMail {args.tag[1:]}</div>'

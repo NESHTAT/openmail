@@ -1,5 +1,7 @@
 # Предварительный аудит · 16.12.2026
 
+Windows и Linux: [Electron 45.8.1](https://github.com/electron/electron/releases/tag/v45.8.1) (MIT), лицензии поставляются в `LICENSE` и `LICENSES.chromium.html`. Лицензия OpenMail — `LICENSE-OpenMail`. Для каждой платформы проверяется SHA-256 архива Electron.
+
 macOS: [Sparkle 2.11.0](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0) (MIT). Текст лицензии включён в `OpenMail.app/Contents/Resources/Sparkle-LICENSE`. Сборка сверяет SHA-256 дистрибутива.
 
 Начертание OpenMail: Manrope, SIL OFL 1.1, текст в `web/public/Manrope-LICENSE`.

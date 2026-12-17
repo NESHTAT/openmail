@@ -28,7 +28,7 @@ jobs:
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '
             [.[] | select(.draft == false) | select([.assets[].name] | contains([
               "OpenMail-macOS-arm64.dmg", "OpenMail-macOS-arm64.zip",
-              "OpenMail-Windows-x86_64.zip", "OpenMail-Linux-x86_64.zip", "appcast.xml"
+              "OpenMail-Windows-x86_64.zip", "OpenMail-Linux-x86_64.deb", "appcast.xml"
             ]))][0].tag_name // ""')
           args=()
           if [[ -n "$tag" ]]; then args+=(--released --tag "$tag"); fi

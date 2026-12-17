@@ -10,7 +10,11 @@
 
 **Mac с Apple Silicon, macOS 13 и новее.** Перенесите `OpenMail.app` в «Программы» и откройте его. Альфа-сборка подписана локально (ad hoc), без Developer ID и нотариализации Apple. macOS может заблокировать запуск. В приложении используется отдельный сеанс: войдите в свой локальный аккаунт. База и ключ остаются в прежней папке.
 
-**Windows и Linux.** Откройте `OpenMail.exe` или `OpenMail`. Интерфейс откроется в браузере на `http://localhost:18082/`. Оставьте окно запуска открытым, для остановки нажмите Ctrl+C.
+**Windows x64.** Распакуйте весь ZIP в новую папку. Запустите `OpenMail.exe` из папки `OpenMail`. Не переносите EXE отдельно от остальных файлов.
+
+**Ubuntu 24.04 x64.** Установите DEB через центр приложений или командой `sudo apt install ./OpenMail-Linux-x86_64.deb` из папки загрузки. Откройте OpenMail из списка приложений. Пакет включает профиль AppArmor для изоляции Chromium. Для других систем Linux есть экспериментальный ZIP: требуется доступ к пользовательским пространствам имён.
+
+На Windows и Linux встроенный сервер запускается вместе с окном и останавливается при его закрытии или по Ctrl+Q. Для Google и Microsoft OAuth выберите «OpenMail → Открыть в браузере» и войдите в тот же аккаунт. Не закрывайте приложение до конца подключения.
 
 При первом запуске создайте аккаунт, затем выберите «Добавить ящик» или «Открыть демонстрацию». Для демонстрации не нужны почтовые пароли или ключи AI.
 
@@ -242,7 +246,7 @@ python3 -m http.server 18100 --bind 127.0.0.1 --directory site/dist
 * `python3 scripts/site.py` после `npm --prefix web ci` собирает сайт в `site/dist`. Для предпросмотра: `python3 -m http.server 18081 --bind 127.0.0.1 --directory site/dist`.
 * Для сборки приложения на текущей платформе: `npm --prefix web run build`, затем `uv run --with pyinstaller==6.22.3 python scripts/build_desktop.py`. Результат и SHA-256 — в `dist/`.
 * Для сборки macOS нужны Apple Silicon и Command Line Tools со Swift 6. После сборки выполните `uv run python scripts/smoke_desktop.py`. Дополнительно на Mac с графическим сеансом и свободным портом 18082: `uv run python scripts/check_panel.py`. Проверка пересобирает оболочку во временной папке и использует демоящик.
-* `python3 scripts/package_release.py` собирает ZIP исходников по списку `scripts/public-files.txt` и SHA-256 в `dist/`. Требуется Gitleaks в PATH (в CI доступен контейнер). Проверка: `shasum -a 256 -c openmail-0.1.0-alpha.9.zip.sha256` в каталоге `dist/`.
+* `python3 scripts/package_release.py` собирает ZIP исходников по списку `scripts/public-files.txt` и SHA-256 в `dist/`. Требуется Gitleaks в PATH (в CI доступен контейнер). Проверка: `shasum -a 256 -c openmail-0.1.0-alpha.10.zip.sha256` в каталоге `dist/`.
 * В `NESHTAT/openmail` демо и версия для разработчиков выпускаются отдельно. Порядок запуска и ограничения описаны в [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ### Ролик на экране входа (временно отключён)
