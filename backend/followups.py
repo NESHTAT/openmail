@@ -111,7 +111,7 @@ def annotate(rows, notes):
     return rows
 
 
-def scan(db, owner, account):
+def scan(db, owner, account, *, period=None, search_body=False):
     notes = db.execute(entries(owner, account)).all()
     stmt = (
         select(
@@ -123,7 +123,9 @@ def scan(db, owner, account):
             messages.c.thread,
             messages.c.received,
             messages.c.analysis,
-            case((messages.c.folder == "SENT", messages.c.body), else_="").label("body"),
+            messages.c.body
+            if search_body
+            else case((messages.c.folder == "SENT", messages.c.body), else_="").label("body"),
         )
         .join(accounts)
         .where(
@@ -133,6 +135,8 @@ def scan(db, owner, account):
         )
         .order_by(messages.c.received.desc(), messages.c.id)
     )
+    if period:
+        stmt = stmt.add_columns(messages.c.draft).where(messages.c.received.between(*period))
     rows = [dict(row) for row in db.execute(stmt).mappings()]
     return annotate(rows, notes), notes
 
@@ -153,6 +157,18 @@ def inferred_cards(rows):
     return cards
 
 
+def sent_hint(db, owner, account):
+    folders = (
+        db.scalar(
+            select(accounts.c.folders).where(accounts.c.owner == owner, accounts.c.id == account)
+        )
+        or {}
+    )
+    if folders.get("SENT") != "ready":
+        return "\nДля актуальной проверки включите синхронизацию «Отправленных»."
+    return ""
+
+
 def report(db, owner, account, mode, offset, minutes=0):
     rows, notes = scan(db, owner, account)
     now = datetime.now(timezone(timedelta(minutes=minutes)))
@@ -166,17 +182,7 @@ def report(db, owner, account, mode, offset, minutes=0):
     possible = inferred_cards(rows)
     active = [n for n in notes if n.kind == "mine" and n.state == "active"]
     deadlines = [n for n in active if n.due and n.due <= day]
-    folders = (
-        db.scalar(
-            select(accounts.c.folders).where(accounts.c.owner == owner, accounts.c.id == account)
-        )
-        or {}
-    )
-    hint = (
-        ""
-        if folders.get("SENT") == "ready"
-        else "\nДля актуальной проверки включите синхронизацию «Отправленных»."
-    )
+    hint = sent_hint(db, owner, account)
     cards = []
     if mode == "daily":
         reply = (

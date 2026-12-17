@@ -54,6 +54,26 @@ test("Сводка, источники и подтверждение обеща�
     await expect(page.locator(".reader .body")).toContainText(
       "Комментарии пришлю",
     );
+    await page.emulateMedia({ colorScheme: "dark" });
+    await rail.getByLabel("Ассистент").click();
+    await input.fill("Разбор месяца: Орбита");
+    await input.press("Enter");
+    const report = page.locator(".exchange").last();
+    await expect(report.locator(".chat-answer")).toContainText("Мы обещали: 1");
+    await expect(report.locator(".chat-answer")).toContainText(
+      "Ждут вашего ответа: 0",
+    );
+    await expect(report.locator(".chat-answer")).toContainText(
+      "Вы ждёте ответа: 1",
+    );
+    const reminder = report
+      .locator(".review-item")
+      .filter({ hasText: "Жду ответа" });
+    await reminder.locator("summary").click();
+    await reminder.getByText("Открыть в редакторе").click();
+    await expect(page.getByLabel("Черновик", { exact: true })).toHaveValue(
+      /исходники/,
+    );
   } finally {
     await post("security?delete=true", { password });
   }
