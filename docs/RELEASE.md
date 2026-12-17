@@ -1,24 +1,22 @@
-**В OpenMail можно написать новое письмо.** Добавьте получателей, оформите текст, прикрепите файлы и сохраните черновик. Для отправки скачайте EML и откройте его в почтовом клиенте.
+**У OpenMail появилось собственное окно на Mac.** Нажмите на Пикселя в строке меню, чтобы проверить непрочитанные письма, открыть «Сегодня» или написать письмо.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Как написать письмо](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.6/docs/GUIDE.md#новое-письмо)
-
-![Новое письмо](https://raw.githubusercontent.com/NESHTAT/openmail/v0.1.0-alpha.6/docs/compose.png)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Мини-панель на Mac](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.7/docs/GUIDE.md#мини-панель-на-mac)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS · Apple Silicon | [Скачать для Mac](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.6/OpenMail-macOS-arm64.zip) |
-| Windows · x64 | [Скачать для Windows](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.6/OpenMail-Windows-x86_64.zip) |
-| Linux · x64 | [Скачать для Linux](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.6/OpenMail-Linux-x86_64.zip) |
+| macOS 13+ · Apple Silicon | [Скачать для Mac](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.7/OpenMail-macOS-arm64.zip) |
+| Windows · x64 | [Скачать для Windows](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.7/OpenMail-Windows-x86_64.zip) |
+| Linux · x64 | [Скачать для Linux](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.7/OpenMail-Linux-x86_64.zip) |
 
-Распакуйте ZIP и запустите `OpenMail` или `OpenMail.exe`. В браузере создайте локальный аккаунт и выберите **«Открыть демонстрацию»**. Для демонстрации ключи и доступ к почте не нужны.
+Распакуйте ZIP. На Mac перенесите `OpenMail.app` в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск. На Windows и Linux запустите `OpenMail.exe` или `OpenMail` — интерфейс откроется в браузере. Войдите в локальный аккаунт или создайте новый и выберите **«Открыть демонстрацию»**.
 
 ### Что попробовать
 
-- Нажмите «Написать» и введите «Прилагаю план встречи». Нажмите «Проверить с Пикселем» — он напомнит про файл.
-- Перетащите вложение в редактор. Добавьте подпись и нажмите «Сохранить и закрыть».
-- Откройте письмо в «Черновиках» и скачайте EML. Файл содержит также адреса скрытой копии. Не пересылайте сам файл.
+- На Mac закройте окно и нажмите на голубя в строке меню. Выберите «Сегодня» или «Написать».
+- Включите «Показывать последние письма», чтобы видеть отправителей и темы. По умолчанию они скрыты.
+- Для полного выхода используйте ⌘Q. Для подключения OAuth выберите «OpenMail → Открыть в браузере» и войдите в тот же аккаунт.
 
 ### Перед установкой
 
@@ -28,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовый IMAP. Подключение реальных провайдеров требует дополнительной проверки. Клиент не отправляет письма. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple. Сборка для платформы не заменяет проверку запуска на ней.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.6) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.6/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.7) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.7/docs/QUALIFICATION.md)

@@ -1,0 +1,38 @@
+"""Exercise the native window and popover with a temporary profile on a logged-in Mac."""
+
+import os
+import plistlib
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory() as temp:
+    profile = Path(temp)
+    bundle = profile / "PanelCheck.app"
+    shutil.copytree(root / "dist/OpenMail.app", bundle)
+    info = bundle / "Contents/Info.plist"
+    data = plistlib.loads(info.read_bytes())
+    data["CFBundleIdentifier"] = "ru.neshtat.openmail.panelcheck"
+    info.write_bytes(plistlib.dumps(data))
+    subprocess.run(
+        [
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-target",
+            "arm64-apple-macos13.0",
+            "-D",
+            "TEST_PANEL",
+            *sorted((root / "desktop/mac").glob("*.swift")),
+            root / "tests/PanelCheck.swift",
+            "-o",
+            bundle / "Contents/MacOS/OpenMail",
+        ],
+        check=True,
+    )
+    subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True)
+    env = dict(os.environ, HOME=temp, IMAP_HOSTS="", OTP_SMTP_HOST="", CFFIXED_USER_HOME=temp)
+    subprocess.run([bundle / "Contents/MacOS/OpenMail"], env=env, check=True, timeout=75)
+    assert (profile / "Library/Application Support/OpenMail/mail.sqlite").is_file()

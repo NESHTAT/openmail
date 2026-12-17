@@ -610,6 +610,25 @@ dialog p {
   margin: 16px 0;
   line-height: 1.65;
 }
+.downloads {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.downloads a {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--wash);
+}
+.downloads a:hover {
+  opacity: 1;
+  transform: translateY(-2px);
+  color: var(--paper);
+  background: var(--ink);
+}
 dialog a,
 .copy-button {
   color: var(--accent);

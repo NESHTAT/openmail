@@ -9,6 +9,7 @@ from shutil import copyfile, rmtree
 parser = argparse.ArgumentParser()
 parser.add_argument("--repository", default="NESHTAT/openmail")
 parser.add_argument("--released", action="store_true")
+parser.add_argument("--tag")
 args = parser.parse_args()
 repo = args.repository
 if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*", repo):
@@ -58,9 +59,27 @@ url = "https://github.com/" + repo
 html = html.replace('href="https://github.com/"', f'href="{url}"')
 html = html.replace("{{SITE_URL}}", base.rstrip("/"))
 if args.released:
+    links = ""
+    if args.tag:
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?", args.tag):
+            parser.error("Invalid release tag")
+        platforms = [
+            ("macOS", "Apple Silicon", "macOS-arm64"),
+            ("Windows", "x64", "Windows-x86_64"),
+            ("Linux", "x64", "Linux-x86_64"),
+        ]
+        links = (
+            '<div class="downloads">'
+            + "".join(
+                f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.zip"><b>{system}</b><span>{arch} · ZIP ↓</span></a>'
+                for system, arch, name in platforms
+            )
+            + "</div>"
+        )
     html = html.replace(
         '<strong id="release">Приложение готовится к выпуску</strong>',
-        f'<a href="{url}/releases" target="_blank" rel="noopener noreferrer">Скачать OpenMail</a>',
+        links
+        + f'<a href="{url}/releases" target="_blank" rel="noopener noreferrer">Все версии и контрольные суммы ↗</a>',
     )
     if f'href="{url}/releases"' not in html:
         raise ValueError("Missing release link")

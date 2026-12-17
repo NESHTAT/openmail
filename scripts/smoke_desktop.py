@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -18,16 +19,40 @@ def main():
         profile.mkdir()
         name = "OpenMail.exe" if os.name == "nt" else "OpenMail"
         with ZipFile(archive) as bundle:
-            if sorted(bundle.namelist()) != ["LICENSE", name]:
+            if sys.platform == "darwin":
+                contents = "OpenMail.app/Contents/"
+                name = contents + "Helpers/OpenMailEngine"
+                expected = {
+                    "LICENSE",
+                    name,
+                    contents + "MacOS/OpenMail",
+                    contents + "Resources/OpenMail.icns",
+                    contents + "Info.plist",
+                    contents + "_CodeSignature/CodeResources",
+                }
+            else:
+                expected = {"LICENSE", name}
+            if set(bundle.namelist()) != expected:
                 raise ValueError("Unexpected desktop archive contents")
-            executable = Path(bundle.extract(name, Path(folder) / "app"))
+            app = Path(folder) / "app"
+            bundle.extractall(app)
+            executable = app / name
         executable.chmod(0o700)
+        if sys.platform == "darwin":
+            (app / contents / "MacOS/OpenMail").chmod(0o700)
+            subprocess.run(
+                ["codesign", "--verify", "--deep", "--strict", app / "OpenMail.app"], check=True
+            )
         env = os.environ.copy()
         for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"):
             env[key] = str(profile)
         env.update(OPENMAIL_NO_BROWSER="1", OPENMAIL_PORT="18188", IMAP_HOSTS="")
         proc = subprocess.Popen(
-            [str(executable)], cwd=executable.parent, env=env, start_new_session=os.name != "nt"
+            [str(executable), *(["--managed"] if sys.platform == "darwin" else [])],
+            cwd=executable.parent,
+            env=env,
+            start_new_session=os.name != "nt",
+            stdin=subprocess.PIPE,
         )
         try:
             with httpx.Client(base_url="http://127.0.0.1:18188", trust_env=False) as client:
@@ -46,7 +71,9 @@ def main():
                 print(f"{archive.name}: startup, UI and session checks passed")
         finally:
             if proc.poll() is None:
-                if os.name == "nt":
+                if sys.platform == "darwin":
+                    proc.stdin.close()
+                elif os.name == "nt":
                     subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], check=True)
                 else:
                     os.killpg(proc.pid, signal.SIGINT)
