@@ -91,6 +91,7 @@ messages = Table(
     C("folder", T),
     C("epoch", T),
     C("uid", I),
+    C("mime_sha256", T),
     C("sender", T),
     C("recipients", T),
     C("subject", T),

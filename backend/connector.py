@@ -6,6 +6,7 @@ import re
 import socket
 import ssl
 import time
+from collections.abc import Set
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from email import policy
@@ -83,6 +84,7 @@ class Connector(Protocol):
         known: set[tuple[str, int]],
         folder: str = "INBOX",
         deadline: float | None = None,
+        recheck: Set[tuple[str, int]] = frozenset(),
     ) -> tuple[str, dict[int, bool], dict[int, dict], set[int]]: ...
 
 
@@ -206,7 +208,7 @@ class Imap:
             raise ValueError()
         return data
 
-    def snapshot(self, days, known, folder="INBOX", deadline=None):
+    def snapshot(self, days, known, folder="INBOX", deadline=None, recheck=frozenset()):
         deadline = deadline or time.monotonic() + 120
         with self.inbox(folder) as (client, epoch):
             start = datetime.now(UTC) - timedelta(days=days)
@@ -237,7 +239,7 @@ class Imap:
                     uid = int(match[1])
                     size = int(re.search(rb"RFC822.SIZE (\d+)", line)[1])
                     flags[uid] = b"\\Seen" not in imaplib.ParseFlags(line)
-                    if (epoch, uid) in known or len(fresh) >= 25:
+                    if ((epoch, uid) in known and (epoch, uid) not in recheck) or len(fresh) >= 25:
                         continue
                     if time.monotonic() > deadline:
                         if not fresh:
@@ -246,7 +248,11 @@ class Imap:
                         continue
                     field = "HEADER" if size > MAX_BYTES else ""
                     raw = self.fetch(client, uid, field)
+                    if not field and len(raw) != size:
+                        raise OSError("Incomplete IMAP message")
                     item = parse(raw)
+                    # Empty marks header-only mail; NULL means not checked yet.
+                    item["mime_sha256"] = "" if field else hashlib.sha256(raw).hexdigest()
                     if field:
                         item["body"] = "Размер письма превышает 2 МБ. Загружены только заголовки."
                     fresh[uid] = item
