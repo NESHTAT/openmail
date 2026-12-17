@@ -7,6 +7,7 @@ import { Settings } from "./settings";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
+import { Sorting, categoryOf } from "./rules";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -91,7 +92,9 @@ export type Message = {
   thread: string;
   received: number;
   files: string[];
-  category: string;
+  category: string | null;
+  rule_category?: string;
+  rule_position?: number;
   task: string;
   draft: string;
   unread: number;
@@ -721,10 +724,20 @@ function Reader({
           Категория
           <CategoryPicker
             options={me.categories}
-            value={m.category || x.category}
+            value={categoryOf(m)}
+            action={
+              m.category
+                ? {
+                    label: "Вернуть автосортировку",
+                    icon: <ListFilter />,
+                    run: () => edit({ category: "" }),
+                  }
+                : undefined
+            }
             onChange={(category) => edit({ category })}
           />
         </div>
+        {m.rule_position && <small>По правилу №{m.rule_position}</small>}
         <div className="property">
           <MessageSquareText />
           Ответ{" "}
@@ -895,7 +908,14 @@ function Skeleton({ rows = 6 }: { rows?: number }) {
     </div>
   );
 }
-const tools = ["Сегодня", "Память", "Проекты", "Контакты", "Умный поиск"];
+const tools = [
+  "Сегодня",
+  "Память",
+  "Проекты",
+  "Контакты",
+  "Умный поиск",
+  "Сортировка",
+];
 const syncing = (a: Account) =>
   ["Загрузка", "Синхронизация", "В очереди"].includes(a.state);
 function Workspace({
@@ -1048,14 +1068,7 @@ function Workspace({
   const filtered = mail.filter(
     (m) =>
       filters[tab](m) &&
-      [
-        m.sender,
-        m.recipients,
-        m.subject,
-        m.body,
-        ...m.files,
-        m.category || m.analysis.category,
-      ]
+      [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
         .join(" ")
         .toLowerCase()
         .includes(q.toLowerCase()),
@@ -1295,6 +1308,11 @@ function Workspace({
                       <strong>{m.subject || "Без темы"}</strong>
                       <span>{m.analysis.summary || m.body}</span>
                       <div className="tags">
+                        {m.rule_category && (
+                          <small title={`Правило №${m.rule_position}`}>
+                            {m.rule_category}
+                          </small>
+                        )}
                         {grouped.get(threadKey(m))!.length > 1 && (
                           <small className="thread-count">
                             Переписка · {grouped.get(threadKey(m))!.length}
@@ -1559,6 +1577,18 @@ function Workspace({
                     </>
                   )}
                 </section>
+              </div>
+            )}
+            {tool === "Сортировка" && (
+              <div className="tool">
+                <Sorting
+                  account={a.id}
+                  categories={me.categories}
+                  mail={list}
+                  open={showSource}
+                  failed={isError}
+                  loading={loading}
+                />
               </div>
             )}
             {tool === "Умный поиск" && (

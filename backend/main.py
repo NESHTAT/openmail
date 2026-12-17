@@ -28,6 +28,7 @@ from .memory import entries
 from .memory import router as memory_router
 from .models import active, credential
 from .models import router as models_router
+from .rules import Rules, apply_rules
 from .search import Filters, parse, search
 from .worker import record
 
@@ -210,6 +211,60 @@ def account(c, id, u):
     return row
 
 
+@app.get("/api/rules/{box}")
+def list_rules(box: str, u=Depends(user)):
+    with engine.connect() as c:
+        row = account(c, box, u)
+        return dict(revision=row.rules_revision, rules=row.rules or [])
+
+
+@app.post("/api/rules/{box}")
+def update_rules(box: str, b: Rules, preview: bool = False, u=Depends(user)):
+    with engine.begin() as c:
+        row = account(c, box, u)
+        rules = b.model_dump()["rules"]
+        conflict = HTTPException(409, "Правила уже изменены. Загрузите актуальную версию.")
+        if row.rules_revision != b.revision:
+            raise conflict
+        if preview:
+            stmt = (
+                select(
+                    m.c.id,
+                    m.c.folder,
+                    m.c.category,
+                    m.c.analysis,
+                    m.c.sender,
+                    m.c.subject,
+                    m.c.body,
+                    m.c.files,
+                )
+                .where(m.c.account == box, m.c.folder.in_(["INBOX", "ARCHIVE"]))
+                .order_by(m.c.received.desc(), m.c.id)
+            )
+            samples = []
+            counts = [0] * len(rules)
+            for batch in c.execute(stmt).mappings().partitions(100):
+                rows = [dict(r) for r in batch]
+                apply_rules(rows, rules)
+                for item in rows:
+                    if "rule_position" in item:
+                        index = item["rule_position"] - 1
+                        counts[index] += 1
+                        if counts[index] <= 3:
+                            samples.append(
+                                dict(index=index, subject=item["subject"], sender=item["sender"])
+                            )
+            return dict(counts=counts, samples=samples)
+        result = c.execute(
+            a.update()
+            .where(a.c.id == box, a.c.owner == u.id, a.c.rules_revision == b.revision)
+            .values(rules=rules, rules_revision=b.revision + 1)
+        )
+        if not result.rowcount:
+            raise conflict
+        return dict(revision=b.revision + 1, rules=rules)
+
+
 class Project(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     terms: list[str] = Field(min_length=1, max_length=20)
@@ -357,7 +412,7 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
 def export(u=Depends(user)):
     with engine.connect() as c:
         boxes = c.execute(
-            select(a.c.id, a.c.host, a.c.login, a.c.days).where(a.c.owner == u.id)
+            select(a.c.id, a.c.host, a.c.login, a.c.days, a.c.rules).where(a.c.owner == u.id)
         ).mappings()
         data = [dict(b) for b in boxes]
         for box in data:
@@ -482,13 +537,14 @@ def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
 @app.get("/api/mail/{id}")
 def mail(id: str, u=Depends(user)):
     with engine.connect() as c:
-        account(c, id, u)
+        box = account(c, id, u)
         rows = [
             dict(r)
             for r in c.execute(
                 select(m).where(m.c.account == id).order_by(m.c.received.desc(), m.c.id)
             ).mappings()
         ]
+        apply_rules(rows, box.rules)
         return annotate(rows, c.execute(entries(u.id, id)))
 
 
@@ -511,7 +567,9 @@ def edit(id: str, b: Edit, u=Depends(user)):
     with engine.begin() as c:
         row = source(c, id, u)
         changes = b.model_dump(exclude_none=True, exclude={"previous_draft"})
-        if not changes or (b.category is not None and b.category not in categories):
+        if b.category == "":
+            changes["category"] = None
+        if not changes or (b.category and b.category not in categories):
             raise HTTPException(400)
         if b.task and b.task not in {
             "предложено": ["принято", "отклонено"],

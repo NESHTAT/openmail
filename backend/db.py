@@ -76,6 +76,8 @@ accounts = Table(
     C("folders", JSON),
     C("move_candidates", JSON),
     C("inbox_cursor", JSON),
+    C("rules", JSON),
+    C("rules_revision", I, nullable=False, server_default="0"),
     C("secret", T),
     C("days", I),
     C("state", T),
