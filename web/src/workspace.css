@@ -832,7 +832,7 @@ body:has(.shell, .boot) {
 .assistant input {
   flex: 1;
 }
-.assistant > div > button {
+.assistant > div > button:not(.primary) {
   background: var(--bg);
   margin: 3px;
 }

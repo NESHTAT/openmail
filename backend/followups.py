@@ -135,8 +135,10 @@ def scan(db, owner, account, *, period=None, search_body=False):
         )
         .order_by(messages.c.received.desc(), messages.c.id)
     )
+    if period or search_body:
+        stmt = stmt.add_columns(messages.c.draft, messages.c.files, messages.c.task)
     if period:
-        stmt = stmt.add_columns(messages.c.draft).where(messages.c.received.between(*period))
+        stmt = stmt.where(messages.c.received.between(*period))
     rows = [dict(row) for row in db.execute(stmt).mappings()]
     return annotate(rows, notes), notes
 

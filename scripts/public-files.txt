@@ -46,6 +46,7 @@ docs/folders.png
 docs/mobile-reader.png
 docs/mobile.png
 docs/openmail-dark.svg
+docs/projects.png
 docs/workspace-dark.png
 docs/workspace.png
 migrations/env.py

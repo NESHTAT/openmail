@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .agent import chat, mailbox_report
+from .agent import chat, mailbox_report, project_name, project_report
 from .attachments import DEMO_NAME, DEMO_SCAN
 from .attachments import router as attachment_router
 from .auth import cipher, now, router, throttle, user
@@ -293,6 +293,7 @@ class ChatModel(BaseModel):
 
 
 class Question(BaseModel):
+    project: str | None = Field(default=None, max_length=64)
     timezone_minutes: int = Field(default=0, ge=-720, le=840)
     offset: int = Field(default=0, ge=0, le=1000000)
     question: str = Field(min_length=1, max_length=2000)
@@ -305,11 +306,20 @@ class Question(BaseModel):
 def agent(id: str, b: Question, request: Request, u=Depends(user)):
     with engine.connect() as c:
         account(c, id, u)
+        if b.project is not None:
+            project = c.execute(
+                select(projects).where(projects.c.account == id, projects.c.id == b.project)
+            ).first()
+            if not project:
+                raise HTTPException(404, "Проект не найден в этом ящике")
+            return project_report(c, u.id, id, project, b.offset, b.timezone_minutes) | {
+                "localReport": True
+            }
         if not b.ai:
             return chat(
                 c, u.id, id, b.question, b.current, b.previous, b.offset, b.timezone_minutes
             )
-        if not b.current:
+        if not b.current or project_name(b.question):
             local = mailbox_report(c, u.id, id, b.question, b.offset, b.timezone_minutes)
             if local:
                 return local | {"localReport": True}

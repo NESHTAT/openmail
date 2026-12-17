@@ -27,6 +27,7 @@ type Source = {
   saved?: boolean;
 };
 type Turn = {
+  project?: string;
   question: string;
   reply: string;
   sources: Source[];
@@ -37,6 +38,8 @@ type Turn = {
   offset?: number;
 };
 type Props = {
+  review?: { id: string; name: string };
+  reviewed: () => void;
   dictation: boolean;
   visible: boolean;
   close: () => void;
@@ -197,6 +200,8 @@ function ReviewDraft({
 }
 
 export function Chat({
+  review,
+  reviewed,
   dictation,
   visible,
   close,
@@ -289,11 +294,23 @@ export function Chat({
           : "smooth",
       });
   }, [visible, turns, pending]);
+  useEffect(() => {
+    if (!review || busy) return;
+    reviewed();
+    void send(
+      `Что происходит по проекту «${review.name}»?`,
+      false,
+      0,
+      false,
+      review.id,
+    );
+  }, [review, busy]);
   async function send(
     text: string,
     model = false,
     offset = 0,
     approved = false,
+    project?: string,
   ) {
     const question = text.trim();
     if (!question || busy) return;
@@ -317,10 +334,11 @@ export function Chat({
       ?.sources.map((s) => s.id);
     wait(question);
     if (model) attach("");
-    setDraft("");
+    if (!project) setDraft("");
     input.current?.focus();
     try {
       const answer = await api("agent/" + account, {
+        project,
         question,
         timezone_minutes: -new Date().getTimezoneOffset(),
         offset,
@@ -333,6 +351,7 @@ export function Chat({
           ...old,
           {
             ...answer,
+            project,
             question,
             offset,
             model: model && !answer.localReport ? ai.model : undefined,
@@ -497,6 +516,8 @@ export function Chat({
                         t.question,
                         false,
                         (t.offset || 0) + t.sources.length,
+                        false,
+                        t.project,
                       )
                     }
                   >

@@ -938,6 +938,7 @@ function Workspace({
     tools.includes(initialPage) ? initialPage : "",
   );
   const [project, selectProject] = useState("");
+  const [review, requestReview] = useState<{ id: string; name: string }>();
   const unified = tab === "Общая лента" && !tool;
   const extra = useQueries({
     queries: unified
@@ -1557,6 +1558,11 @@ function Workspace({
             {tool === "Проекты" && (
               <div className="tool">
                 <Projects
+                  review={(id, name) => {
+                    setDictation(false);
+                    requestReview({ id, name });
+                    setChat(true);
+                  }}
                   account={a.id}
                   mail={list}
                   selected={project}
@@ -1606,6 +1612,8 @@ function Workspace({
           </div>
         </div>
         <Chat
+          review={review}
+          reviewed={() => requestReview(undefined)}
           dictation={dictation}
           key={JSON.stringify([revision, me.ai, context.id])}
           visible={chat}
