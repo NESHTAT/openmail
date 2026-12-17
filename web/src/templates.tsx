@@ -7,9 +7,9 @@ import type { Message } from "./main";
 type Template = { name: string; text: string };
 type Library = { revision: number; signature: string; templates: Template[] };
 type Props = {
-  message: Message;
+  message: Pick<Message, "account" | "subject" | "contacts">;
   draft: string;
-  insert: (text: string) => void;
+  insert: (text: string, replace: boolean) => void;
 };
 const tones = {
   Деловой: [
@@ -102,7 +102,7 @@ function LibraryPanel({ message, draft, insert }: Props) {
       !confirm("Заменить текущий черновик текстом из предпросмотра?")
     )
       return;
-    insert(value);
+    insert(value, replace);
     notify("Текст вставлен в черновик.");
   }
   async function save(next: Template[], footer: string, selected: string) {

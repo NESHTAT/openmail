@@ -10,6 +10,7 @@ import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
+import { Composer, useLetters } from "./compose";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -953,12 +954,22 @@ function Workspace({
   }, [a.last_sync, a.id, me.email]);
   const [q, query] = useState(""),
     [tab, filter] = useState(
-      tools.includes(initialPage) || initialPage === "chat"
+      tools.includes(initialPage) ||
+        initialPage === "chat" ||
+        initialPage === "compose"
         ? "Все"
         : initialPage,
     ),
     [id, selectMessage] = useState("");
   const [target, focusPart] = useState<number>();
+  const [writing, write] = useState(initialPage === "compose" ? "new" : "");
+  const letters = useLetters(a.id);
+  const standalone =
+    tab === "Черновики"
+      ? (letters.data ?? []).filter((row) =>
+          row.subject.toLowerCase().includes(q.toLowerCase()),
+        )
+      : [];
   const [tool, setTool] = useState(
     tools.includes(initialPage) ? initialPage : "",
   );
@@ -1014,6 +1025,10 @@ function Workspace({
     return () => window.removeEventListener("keydown", find);
   }, []);
   function navigate(name: string) {
+    if (name === "compose") {
+      write("new");
+      return;
+    }
     setTool(tools.includes(name) ? name : "");
     if (name in filters) {
       filter(name);
@@ -1059,6 +1074,7 @@ function Workspace({
     ]),
   );
   delete counts["Общая лента"];
+  counts["Черновики"] += letters.data?.length ?? 0;
   const grouped = new Map<string, Message[]>();
   for (const item of mail) {
     const key = threadKey(item);
@@ -1164,6 +1180,15 @@ function Workspace({
         {controls}
       </header>
       <main className="desk">
+        {writing && (
+          <Composer
+            account={a.id}
+            login={a.login || "Демоящик"}
+            id={writing}
+            mail={list}
+            close={() => write("")}
+          />
+        )}
         <Sidebar
           current={tool || tab}
           counts={counts}
@@ -1186,7 +1211,7 @@ function Workspace({
           <section className="inbox">
             <div className="bar">
               <h2>{tab === "Все" ? "Входящие" : tab}</h2>
-              {!loading && <b>{filtered.length}</b>}
+              {!loading && <b>{filtered.length + standalone.length}</b>}
               <div className="filter">
                 <CategoryPicker
                   label="Фильтр"
@@ -1246,6 +1271,22 @@ function Workspace({
               </small>
             )}
             <div className="letters" key={tab + ":" + loading}>
+              {tab === "Черновики" && letters.isError && (
+                <p role="alert">Не удалось загрузить новые письма.</p>
+              )}
+              {standalone.map((row) => (
+                <button
+                  key={row.id}
+                  className="letter"
+                  onClick={() => write(row.id)}
+                >
+                  <strong>{row.subject || "Без темы"}</strong>
+                  <small>
+                    Новое письмо ·{" "}
+                    {new Date(row.updated * 1000).toLocaleString("ru")}
+                  </small>
+                </button>
+              ))}
               {isError && !mail.length ? (
                 <p role="alert">Нет соединения. Повторяем запрос…</p>
               ) : loading ? (
@@ -1330,7 +1371,7 @@ function Workspace({
                     </div>
                   </button>
                 ))
-              ) : (
+              ) : standalone.length ? null : (
                 <div className="empty">
                   <Inbox />
                   {folder && !q

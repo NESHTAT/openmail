@@ -18,9 +18,10 @@ from .attachments import router as attachment_router
 from .auth import cipher, now, router, throttle, user
 from .calendar import calendar_rows
 from .calendar import router as calendar_router
+from .compose import router as compose_router
 from .connector import PROVIDERS, hosts, suggested_host
 from .db import accounts as a
-from .db import documents, engine, events, memory, projects
+from .db import documents, engine, events, letters, memory, projects
 from .db import messages as m
 from .followups import annotate
 from .intelligence import categories, converse, infer
@@ -39,6 +40,7 @@ app.include_router(router)
 app.include_router(attachment_router)
 app.include_router(memory_router)
 app.include_router(calendar_router)
+app.include_router(compose_router)
 app.include_router(models_router)
 app.include_router(oauth_router)
 app.add_middleware(
@@ -61,7 +63,8 @@ async def protect(request: Request, call_next):
         return JSONResponse({}, 403)
     if request.method == "POST":
         length = request.headers.get("content-length", "")
-        if not length.isdecimal() or len(length) > 6 or int(length) > 100000:
+        limit = 7300000 if request.url.path.startswith("/api/letters/") else 100000
+        if not length.isdecimal() or len(length) > 7 or int(length) > limit:
             return JSONResponse({"detail": "Слишком большой запрос"}, 413)
     try:
         response = await call_next(request)
@@ -69,7 +72,7 @@ async def protect(request: Request, call_next):
         print('{"event":"request_failed","type":"' + type(exc).__name__ + '"}', flush=True)
         return JSONResponse({"detail": "Ошибка сервера"}, 500)
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "no-store"
@@ -467,6 +470,10 @@ def export(u=Depends(user)):
         data = [dict(b) for b in boxes]
         for box in data:
             box["projects"] = project_list(c, box["id"])
+            box["letters"] = [
+                dict(r)
+                for r in c.execute(select(letters).where(letters.c.account == box["id"])).mappings()
+            ]
             box["events"] = [dict(r) for r in c.execute(calendar_rows(u.id, box["id"])).mappings()]
             rows = c.execute(select(m).join(a).where(a.c.owner == u.id, m.c.account == box["id"]))
             box["messages"] = [dict(r) for r in rows.mappings()]
