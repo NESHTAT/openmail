@@ -9,6 +9,7 @@ import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
 import { Sorting, categoryOf } from "./rules";
+import { Templates } from "./templates";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -799,7 +800,12 @@ function Reader({
           <FilePenLine />
           Черновик ответа
         </h3>
-        {me.ai.base && (me.ai.local || me.ai.chatConsent !== false) ? (
+        <Templates
+          message={m}
+          draft={draft}
+          insert={(text) => drafts.update(m, text, true)}
+        />
+        {me.ai.base && (me.ai.local || me.ai.chatConsent !== false) && (
           <form
             onSubmit={(e) => {
               const f = fields(e);
@@ -826,6 +832,8 @@ function Reader({
               {[
                 "Кратко",
                 "Деловой стиль",
+                "Дружелюбный",
+                "Официальный",
                 "Подробно",
                 "Уточняющие вопросы",
                 "Отказ",
@@ -844,18 +852,6 @@ function Reader({
               Подготовить с AI
             </button>
           </form>
-        ) : (
-          <button
-            onClick={() =>
-              set(
-                "Здравствуйте!\n\nСпасибо за письмо. Уточните, пожалуйста, детали по теме «" +
-                  m.subject +
-                  "».",
-              )
-            }
-          >
-            Вставить шаблон уточнения
-          </button>
         )}
         <textarea
           aria-label="Черновик"

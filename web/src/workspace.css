@@ -619,6 +619,51 @@ body:has(.shell, .boot) {
   padding: 5px 0;
   color: var(--blue);
 }
+.quick-replies > button {
+  color: var(--blue);
+  padding: 5px 0;
+}
+.reply-library,
+.reply-library form,
+.reply-library label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.compose .reply-library {
+  padding: 14px;
+  background: var(--bg);
+  border-radius: 14px;
+  margin: 12px 0;
+}
+.reply-library .reply-check,
+.reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.reply-library :is(select, input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.reply-library input[type="checkbox"] {
+  width: auto;
+  flex: none;
+}
+.reply-actions button {
+  max-width: 100%;
+  white-space: normal;
+}
+.reply-preview {
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
 .compose textarea {
   resize: vertical;
   display: block;

@@ -78,6 +78,8 @@ accounts = Table(
     C("inbox_cursor", JSON),
     C("rules", JSON),
     C("rules_revision", I, nullable=False, server_default="0"),
+    C("replies", JSON),
+    C("replies_revision", I, nullable=False, server_default="0"),
     C("secret", T),
     C("days", I),
     C("state", T),
