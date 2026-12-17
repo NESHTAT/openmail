@@ -705,25 +705,132 @@ body:has(dialog[open]) {
 }
 #tour {
   width: min(94vw, 1150px);
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  opacity: 0;
+  transform: translateY(10px) scale(.985);
+  transition:
+    opacity 180ms ease,
+    transform 200ms ease,
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+#tour[open] {
+  animation: none;
+  opacity: 1;
+  transform: none;
+  transition-duration: 260ms, 400ms, 400ms, 400ms;
+  transition-timing-function: var(--ease);
+}
+#tour::backdrop {
+  opacity: 0;
+  transition: opacity 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
+}
+#tour[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  #tour[open] {
+    opacity: 0;
+    transform: translateY(18px) scale(.975);
+  }
+  #tour[open]::backdrop {
+    opacity: 0;
+  }
+}
+#screens {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+#screens::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: -1;
+  width: var(--w);
+  height: var(--h);
+  transform: translate(var(--x), var(--y));
+  background: var(--ink);
+  border-radius: 30px;
+  transition: transform 340ms var(--ease), width 320ms var(--ease);
+}
+#screens button {
+  transition: color 190ms ease, background 180ms ease;
+}
+#screens button:hover {
+  opacity: 1;
+}
+#screens button[aria-pressed="false"]:hover {
+  background: var(--wash);
+}
+#screens button[aria-pressed="true"] {
+  background: transparent;
+}
+#preview {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  height: min(58svh, 54vw, 658px);
+  overflow: clip;
+  border-radius: 10px;
+}
+#preview > * {
+  grid-area: 1 / 1;
+  opacity: 1;
+  transform: none;
+  transition: opacity 320ms ease, transform 440ms var(--ease), visibility 0s;
+}
+#preview > [aria-hidden] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(18px) scale(.985);
+  pointer-events: none;
+  transition-duration: 200ms, 320ms, 0s;
+  transition-delay: 0s, 0s, 200ms;
+}
+#preview > [aria-hidden]:has(~ :not([aria-hidden])) {
+  transform: translateX(-18px) scale(.985);
+}
+#preview > :not([aria-hidden]) {
+  z-index: 1;
 }
 #preview img {
   border-radius: 10px;
   max-width: 100%;
-  max-height: 58svh;
+  max-height: 100%;
+  min-height: 0;
+  min-width: 0;
+  object-fit: contain;
   vertical-align: middle;
   border: 1px solid var(--line);
 }
-#preview {
-  text-align: center;
-}
-#preview > div:not([hidden]) {
+#preview > div {
+  width: 100%;
+  height: 100%;
   display: flex;
+  align-items: center;
   justify-content: center;
   gap: 4%;
 }
 #preview > div img {
-  width: min(47%, 26svh);
+  width: min(47%, 26svh, 24.9vw, 304px);
   aspect-ratio: 390/844;
+}
+@media (max-width: 680px) {
+  #screens {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #screens button {
+    padding-inline: 2px !important;
+  }
+  #preview {
+    height: min(48svh, 82vw);
+  }
+  #preview > div img {
+    width: min(47%, 22svh, 37.8vw);
+  }
 }
 details {
   padding: 16px 0;
