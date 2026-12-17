@@ -46,7 +46,9 @@ jobs:
       - run: npm --prefix web run build
       - run: uv run --frozen --no-dev --with pyinstaller==6.22.3 python scripts/build_desktop.py
       - if: runner.os == 'Linux'
-        run: xvfb-run -a uv run --frozen --no-dev python scripts/smoke_desktop.py
+        run: |
+          sudo apt-get install -y ./dist/OpenMail-Linux-x86_64.deb
+          xvfb-run -a uv run --frozen --no-dev python scripts/smoke_desktop.py --installed
       - if: runner.os != 'Linux'
         run: uv run --frozen --no-dev python scripts/smoke_desktop.py
       - uses: actions/upload-artifact@v4
@@ -55,6 +57,7 @@ jobs:
           path: |
             dist/OpenMail-*.zip*
             dist/OpenMail-*.dmg*
+            dist/OpenMail-*.deb*
           if-no-files-found: error
   release:
     needs: [build, desktop]
@@ -74,14 +77,14 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
       - run: |
-          sha256sum --check ./*.zip.sha256 OpenMail-macOS-arm64.dmg.sha256
+          sha256sum --check ./*.zip.sha256 OpenMail-macOS-arm64.dmg.sha256 OpenMail-Linux-x86_64.deb.sha256
           for name in macOS-arm64 Windows-x86_64 Linux-x86_64; do
             test -s "OpenMail-$name.zip"
             test -s "OpenMail-$name.zip.sha256"
           done
-          gh release create v0.1.0-alpha.9 ./*.zip ./*.zip.sha256 OpenMail-macOS-arm64.dmg* \
+          gh release create v0.1.0-alpha.10 ./*.zip ./*.zip.sha256 OpenMail-macOS-arm64.dmg* OpenMail-Linux-x86_64.deb* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "OpenMail v0.1.0-alpha.9 — DMG и обновления для Mac" \
+            --title "OpenMail v0.1.0-alpha.10 — окна для Windows и Linux" \
             --notes-file docs/RELEASE.md
         env:
           GH_TOKEN: ${{ github.token }}

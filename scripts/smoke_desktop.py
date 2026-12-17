@@ -105,6 +105,8 @@ def main():
                 proc.stdin.close()
                 proc.wait(timeout=20)
         if sys.platform != "darwin":
+            if sys.platform == "linux" and "--installed" in sys.argv:
+                launcher = "/opt/OpenMail/OpenMail"
             subprocess.run(
                 [app / launcher, "--check-window", f"--user-data-dir={profile / 'chromium'}"],
                 env=env,

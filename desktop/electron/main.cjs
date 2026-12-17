@@ -125,7 +125,7 @@ async function openWindow() {
       return false;
     })()`);
     if (!ok) return fail();
-    window.close();
+    return window.close();
   }
   clearTimeout(timeout);
 }

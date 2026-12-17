@@ -2,6 +2,9 @@
 
 import hashlib
 import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 VERSION = "45.8.1"
@@ -43,3 +46,78 @@ def build_window(root, archive, engine, system):
         write("resources/app/main.cjs", (root / "desktop/electron/main.cjs").read_bytes())
         write("resources/app/icon.png", (root / "web/public/apple-touch-icon.png").read_bytes())
         write("resources/app/package.json", b'{"name":"OpenMail","main":"main.cjs"}')
+    if system == "linux":
+        build_deb(root, archive)
+
+
+def build_deb(root, archive):
+    deb = archive.with_suffix(".deb")
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"].replace(
+        "a", "~alpha"
+    )
+    with tempfile.TemporaryDirectory() as temp:
+        stage = Path(temp) / "package"
+
+        def put(name, text, mode=0o644):
+            file = stage / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+            file.chmod(mode)
+
+        (stage / "opt").mkdir(parents=True)
+        subprocess.run(["unzip", "-q", archive, "-d", stage / "opt"], check=True)
+        put(
+            "DEBIAN/control",
+            f"""Package: openmail
+Version: {version}
+Architecture: amd64
+Maintainer: NESHTAT OpenMail <openmail@users.noreply.invalid>
+Depends: libc6 (>= 2.39), libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, libxtst6, libnotify4
+Description: OpenMail desktop mail client
+""",
+        )
+        put(
+            "usr/share/applications/openmail.desktop",
+            """[Desktop Entry]
+Type=Application
+Name=OpenMail
+Exec=/opt/OpenMail/OpenMail
+Icon=/opt/OpenMail/resources/app/icon.png
+Categories=Network;Email;
+Terminal=false
+""",
+        )
+        put(
+            "etc/apparmor.d/openmail",
+            """abi <abi/4.0>,
+include <tunables/global>
+profile openmail /opt/OpenMail/OpenMail flags=(unconfined) {
+  userns,
+}
+""",
+        )
+        put(
+            "DEBIAN/postinst",
+            """#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v aa-enabled >/dev/null && aa-enabled --quiet; then
+    apparmor_parser -r /etc/apparmor.d/openmail
+fi
+""",
+            0o755,
+        )
+        put(
+            "DEBIAN/prerm",
+            """#!/bin/sh
+set -e
+if [ "$1" = remove ] && command -v aa-enabled >/dev/null && aa-enabled --quiet; then
+    apparmor_parser -R /etc/apparmor.d/openmail || true
+fi
+""",
+            0o755,
+        )
+        subprocess.run(
+            ["dpkg-deb", "--root-owner-group", "-Zgzip", "--build", stage, deb], check=True
+        )
+    digest = hashlib.sha256(deb.read_bytes()).hexdigest()
+    deb.with_suffix(".deb.sha256").write_text(f"{digest}  {deb.name}\n")
