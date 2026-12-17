@@ -36,6 +36,9 @@ backend/search.py
 backend/status.py
 backend/worker.py
 compose.yaml
+desktop/mac/OpenMail.swift
+desktop/mac/Panel.swift
+desktop/mac/main.swift
 docs/ARCHITECTURE.md
 docs/DATA_MODEL.md
 docs/ENGINEERING.md
@@ -75,7 +78,9 @@ migrations/versions/fdb8a35a204a_reply_library.py
 pyproject.toml
 requirements.txt
 scripts/build_desktop.py
+scripts/build_mac.py
 scripts/check-fast.sh
+scripts/check_panel.py
 scripts/check_parser.py
 scripts/configure.py
 scripts/desktop.py
@@ -99,6 +104,7 @@ site/site.css
 site/site.js
 site/sphere.webp
 tests/conftest.py
+tests/PanelCheck.swift
 tests/corpus.json
 tests/test_calendar.py
 tests/test_compose.py

@@ -28,6 +28,7 @@ def data_dir():
 
 def main():
     os.umask(0o077)
+    managed = sys.platform == "darwin" and "--managed" in sys.argv
     os.chdir(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     state = data_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -65,12 +66,19 @@ def main():
         )
     )
 
+    def watch_parent():
+        # The app keeps the pipe open until Quit. EOF also covers an unexpected exit.
+        sys.stdin.buffer.read(1)
+        server.should_exit = True
+
     def ready():
         while not server.started:
             time.sleep(0.05)
         url = f"http://localhost:{port}/"
         print(f"OpenMail: {url} | Ctrl+C to stop", flush=True)
-        if not os.getenv("OPENMAIL_NO_BROWSER"):
+        if managed:
+            threading.Thread(target=watch_parent, daemon=True).start()
+        elif not os.getenv("OPENMAIL_NO_BROWSER"):
             webbrowser.open(url)
         run(heartbeat=False)
 

@@ -52,7 +52,7 @@ test("Сайт и интерактивный пример независимы �
     "href",
     "https://github.com/NESHTAT/openmail",
   );
-  await page.getByRole("link", { name: "Установить", exact: true }).click();
+  await page.getByRole("link", { name: "Скачать", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Установка" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Ночная тема" }).click();

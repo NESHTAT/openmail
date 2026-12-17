@@ -122,6 +122,12 @@ const passwordPages: Record<string, string> = {
   "imap.yandex.ru": "https://id.yandex.ru/security/app-passwords",
 };
 async function authorize(data: Record<string, unknown>) {
+  if (navigator.userAgent.includes("OpenMailMac/")) {
+    alert(
+      "Для подключения OAuth откройте OpenMail в браузере через меню приложения и войдите в тот же аккаунт.",
+    );
+    return;
+  }
   const { url } = await api("oauth/start", data);
   location.assign(url);
 }
@@ -1075,6 +1081,55 @@ function Workspace({
   );
   delete counts["Общая лента"];
   counts["Черновики"] += letters.data?.length ?? 0;
+  useEffect(() => {
+    if (!navigator.userAgent.includes("OpenMailMac/")) return;
+    // The native panel reads a snapshot on demand, never a session token or message body.
+    const bridge = window as Window & {
+      openMailPanel?: (action?: string, details?: boolean) => unknown;
+    };
+    bridge.openMailPanel = (action, details) => {
+      const recent = list.filter(filters.Все).slice(0, 3);
+      if (!action)
+        return {
+          unread: counts.Новые,
+          important: counts.Важные,
+          waiting: counts["Ждут ответа"],
+          tasks: counts.Поручения,
+          recent: details
+            ? recent.map((m) => ({
+                id: m.id,
+                subject: m.subject.slice(0, 100) || "Без темы",
+                sender: m.sender.slice(0, 80),
+              }))
+            : [],
+        };
+      if (document.querySelector("dialog[open]")) return;
+      if (action === "chat") {
+        setDictation(false);
+        setChat(true);
+        return;
+      }
+      setChat(false);
+      if (
+        [
+          "Сегодня",
+          "Новые",
+          "Важные",
+          "Ждут ответа",
+          "Поручения",
+          "compose",
+        ].includes(action)
+      )
+        navigate(action);
+      else if (recent.some((m) => m.id === action)) {
+        navigate("Все");
+        open(action);
+      }
+    };
+    return () => {
+      delete bridge.openMailPanel;
+    };
+  });
   const grouped = new Map<string, Message[]>();
   for (const item of mail) {
     const key = threadKey(item);
