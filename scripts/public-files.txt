@@ -72,6 +72,7 @@ scripts/package_release.py
 scripts/print_art.py
 scripts/public-files.txt
 scripts/site.py
+scripts/smoke_desktop.py
 scripts/start.py
 site/arc.webp
 site/index.html

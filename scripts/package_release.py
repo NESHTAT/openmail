@@ -87,9 +87,18 @@ def build():
 
 def private_markers():
     home = Path.home()
-    values = {str(home), str(ROOT)}
-    if len(home.name) >= 8:
-        values.add(home.name)
+    values = {str(ROOT)}
+    # Prebuilt libraries may contain GitHub's shared build account (e.g. Pillow).
+    # Always check the full checkout path, even on a hosted runner.
+    hosted = os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and str(home) in {
+        "/Users/runner",
+        "/home/runner",
+        r"C:\Users\runneradmin",
+    }
+    if not hosted:
+        values.add(str(home))
+        if len(home.name) >= 8:
+            values.add(home.name)
     return [s.lower().encode() for s in values if len(s) > 4]
 
 
