@@ -28,7 +28,7 @@ def data_dir():
 
 def main():
     os.umask(0o077)
-    managed = sys.platform == "darwin" and "--managed" in sys.argv
+    managed = "--managed" in sys.argv
     os.chdir(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     state = data_dir()
     state.mkdir(parents=True, exist_ok=True)

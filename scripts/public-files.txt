@@ -6,6 +6,7 @@
 .github/workflows/distribute.yml
 .github/workflows/pages.yml
 .github/workflows/quality-fast.yml
+.github/workflows/windows-linux.yml
 .gitignore
 AGENTS.md
 CONTRIBUTING.md
@@ -36,6 +37,7 @@ backend/search.py
 backend/status.py
 backend/worker.py
 compose.yaml
+desktop/electron/main.cjs
 desktop/mac/OpenMail.swift
 desktop/mac/Panel.swift
 desktop/mac/main.swift
@@ -83,6 +85,7 @@ pyproject.toml
 requirements.txt
 scripts/build_desktop.py
 scripts/build_mac.py
+scripts/build_window.py
 scripts/check-fast.sh
 scripts/check_panel.py
 scripts/check_parser.py

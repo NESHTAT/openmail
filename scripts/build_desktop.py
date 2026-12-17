@@ -121,7 +121,6 @@ arch = platform.machine().lower().replace("amd64", "x86_64")
 archive = dist / f"OpenMail-{system}-{arch}.zip"
 exe = "OpenMail.exe" if system == "Windows" else "OpenMail"
 verify_runtime(dist / exe)
-files = [(dist / exe, exe)]
 if system == "macOS":
     from build_mac import build_mac, dmg
 
@@ -132,14 +131,18 @@ if system == "macOS":
         for p in sorted(app.rglob("*"))
         if p.is_file() or p.is_symlink()
     ]
-with ZipFile(archive, "w", ZIP_DEFLATED) as out:
-    for path, name in [*files, (root / "LICENSE", "LICENSE")]:
-        mode = 0o100755 if path.stat().st_mode & 0o111 or name == "OpenMail.exe" else 0o100644
-        info = ZipInfo(name)
-        info.create_system = 3
-        info.external_attr = (0o120777 if path.is_symlink() else mode) << 16
-        data = str(path.readlink()).encode() if path.is_symlink() else path.read_bytes()
-        out.writestr(info, data, compress_type=ZIP_DEFLATED)
+    with ZipFile(archive, "w", ZIP_DEFLATED) as out:
+        for path, name in [*files, (root / "LICENSE", "LICENSE")]:
+            mode = 0o100755 if path.stat().st_mode & 0o111 else 0o100644
+            info = ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (0o120777 if path.is_symlink() else mode) << 16
+            data = str(path.readlink()).encode() if path.is_symlink() else path.read_bytes()
+            out.writestr(info, data, compress_type=ZIP_DEFLATED)
+else:
+    from build_window import build_window
+
+    build_window(root, archive, dist / exe, sys.platform)
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n", newline="\n")
 print(archive.name, digest)
