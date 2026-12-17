@@ -11,6 +11,7 @@ import {
   CheckCheck,
   FilePenLine,
   FolderKanban,
+  ContactRound,
   Inbox,
   Mail,
   MailPlus,
@@ -67,6 +68,7 @@ const groups = [
     [
       ["Сегодня", "Сегодня", CalendarDays],
       ["Проекты", "Проекты", FolderKanban],
+      ["Контакты", "Контакты", ContactRound],
       ["Поручения", "Задачи", CheckCheck],
       ["Память", "Память", Bookmark],
     ],

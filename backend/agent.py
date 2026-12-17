@@ -180,7 +180,42 @@ def project_report(db, owner, account, project, offset, minutes):
         offset,
         f"Проект «{project.name}»",
         "По всей загруженной переписке ящика.",
-        project=True,
+        detailed=True,
+    )
+
+
+def contact_report(db, owner, account, contacts, offset, minutes):
+    rows, notes = scan(db, owner, account, search_body=True)
+    chosen = set(contacts)
+    selected = []
+    for row in rows:
+        if not chosen.intersection(row["contacts"]):
+            continue
+        if pending := row.get("pending_contacts"):
+            waiting = chosen.intersection(pending)
+            if waiting:
+                row["analysis"]["waitingFor"] = ", ".join(sorted(waiting))
+            else:
+                row["analysis"].pop("waiting", None)
+        selected.append(row)
+    now = datetime.now(timezone(timedelta(minutes=minutes)))
+    scope = "Нет переписки с выбранными контактами."
+    if selected:
+        latest = selected[0]
+        scope = (
+            f"Последнее письмо: {latest['subject'] or 'Без темы'}\n{latest['analysis']['summary']}"
+        )
+    return review_result(
+        db,
+        owner,
+        account,
+        selected,
+        notes,
+        now,
+        offset,
+        "Контакты · " + ", ".join(sorted(chosen)),
+        scope,
+        detailed=True,
     )
 
 
@@ -252,7 +287,7 @@ def project_details(db, owner, account, rows, now):
     return evidence + timeline
 
 
-def review_result(db, owner, account, rows, notes, now, offset, heading, scope, *, project=False):
+def review_result(db, owner, account, rows, notes, now, offset, heading, scope, *, detailed=False):
     today = now.date().isoformat()
     selected = {r["id"]: r for r in rows}
     active = [n for n in notes if n.message in selected and n.state == "active"]
@@ -334,7 +369,7 @@ def review_result(db, owner, account, rows, notes, now, offset, heading, scope, 
             accounts.c.owner == owner, accounts.c.id == account, accounts.c.host != ""
         )
     )
-    if project:
+    if detailed:
         tasks = [r for r in rows if r["task"] in ("принято", "предложено")]
         summary.insert(
             3,
