@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from .db import accounts, documents, memory
+from .db import accounts, documents, memory, projects
 from .db import messages as m
 from .followups import inferred_cards, report, scan, sent_hint
 from .memory import entries
@@ -109,11 +109,10 @@ def suggestion(subject, late):
 def monthly_review(db, owner, account, question, offset, minutes):
     now = datetime.now(timezone(timedelta(minutes=minutes)))
     start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=29)
-    today = now.date().isoformat()
     # Resolve replies against the whole period before narrowing to a topic:
     # an answer in the same thread need not repeat the search term.
     term = (
-        re.search(r'[«"]([^»"]+)[»"]', question)
+        re.search(r'[«„"]([^»“"]+)[»“"]', question)
         or re.search(r"([\w.+-]+@[\w.-]+\.\w+)", question)
         or re.search(r"(?:месяц(?:а)?|30 дней|тридцать дней)\s*:\s*([^?!\n]+)", question)
         or re.search(
@@ -148,6 +147,113 @@ def monthly_review(db, owner, account, question, offset, minutes):
             )
 
         rows = [r for r in rows if matches(r)]
+    heading = f"Разбор за 30 дней · {start:%d.%m.%Y} — {now:%d.%m.%Y}"
+    return review_result(db, owner, account, rows, notes, now, offset, heading, scope)
+
+
+AMOUNT = re.compile(
+    r"(?<!\w)\d{1,12}(?:[ \u00a0\u202f]\d{3}){0,3}(?:[.,]\d{1,2})?\s{0,3}(?:₽|€|\$|руб(?:лей|ля|ль)?\b|RUB\b|USD\b|EUR\b)",
+    re.I,
+)
+DOCUMENT = re.compile(
+    r"\b(?:сч[её]т(?:а|у|ом|ов)?|договор(?:а|у|ом|ов)?|инвойс|invoice|contract)\b", re.I
+)
+
+
+def project_report(db, owner, account, project, offset, minutes):
+    rows, notes = scan(db, owner, account, search_body=True)
+    selected = []
+    for row in rows:
+        text = "\n".join(
+            [row["subject"], row["sender"], row["recipients"], *row["files"], row["body"]]
+        ).lower()
+        if any(term in text for term in project.terms):
+            selected.append(row)
+    now = datetime.now(timezone(timedelta(minutes=minutes)))
+    return review_result(
+        db,
+        owner,
+        account,
+        selected,
+        notes,
+        now,
+        offset,
+        f"Проект «{project.name}»",
+        "По всей загруженной переписке ящика.",
+        project=True,
+    )
+
+
+def project_details(db, owner, account, rows, now):
+    """Keep verbatim evidence separate from confirmed facts. Never add amounts together."""
+    evidence, timeline = [], []
+    selected = {r["id"]: r for r in rows}
+
+    def extract(row, text, part=None):
+        hits = list(dict.fromkeys(match[0] for match in AMOUNT.finditer(text)))
+        marker = DOCUMENT.search(text)
+        if not hits and not marker:
+            return
+        pos = (marker or AMOUNT.search(text)).start()
+        excerpt = text[max(0, pos - 45) : pos + 110]
+        evidence.append(
+            dict(
+                id=row["id"],
+                part=part,
+                key=f"evidence:{row['id']}:{part}",
+                subject=row["files"][part] if part is not None else row["subject"],
+                label="Суммы · проверьте" if hits else "Счёт или договор · проверьте",
+                text=(", ".join(hits[:5]) + "\n" if hits else "") + excerpt,
+            )
+        )
+
+    for row in rows:
+        extract(row, "\n".join([row["subject"], row["body"]]))
+        for part, name in enumerate(row["files"]):
+            evidence.append(
+                dict(
+                    id=row["id"],
+                    part=part,
+                    key=f"file:{row['id']}:{part}",
+                    subject=name,
+                    label="Вложение",
+                    text=row["subject"],
+                )
+            )
+        when = (
+            datetime.fromtimestamp(row["received"], now.tzinfo).strftime("%d.%m.%Y")
+            if row["received"]
+            else "Без даты"
+        )
+        peer = "Кому: " + row["recipients"] if row["folder"] == "SENT" else row["sender"]
+        timeline.append(
+            dict(
+                id=row["id"],
+                key="timeline:" + row["id"],
+                subject=row["subject"],
+                label=f"Хронология · {when}",
+                text=f"{peer}\n{row['analysis']['summary']}",
+            )
+        )
+    if selected:
+        stmt = (
+            select(documents.c.message, documents.c.part, documents.c.text)
+            .select_from(documents.join(m).join(accounts))
+            .where(
+                accounts.c.owner == owner,
+                m.c.account == account,
+                m.c.folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+            )
+            .order_by(documents.c.message, documents.c.part)
+        )
+        for doc in db.execute(stmt):
+            if doc.message in selected:
+                extract(selected[doc.message], doc.text, doc.part)
+    return evidence + timeline
+
+
+def review_result(db, owner, account, rows, notes, now, offset, heading, scope, *, project=False):
+    today = now.date().isoformat()
     selected = {r["id"]: r for r in rows}
     active = [n for n in notes if n.message in selected and n.state == "active"]
     cards = []
@@ -215,7 +321,7 @@ def monthly_review(db, owner, account, question, offset, minutes):
     possible = inferred_cards([r for r in rows if r["folder"] == "SENT"])
     cards.extend(possible)
     summary = [
-        f"Разбор за 30 дней · {start:%d.%m.%Y} — {now:%d.%m.%Y}",
+        heading,
         scope,
         f"Загруженных писем в выборке: {len(rows)}.",
         f"Открытые обязательства · Мы обещали: {sum(n.kind == 'mine' for n in active)}. Нам обещали: {sum(n.kind == 'theirs' for n in active)}.",
@@ -228,10 +334,32 @@ def monthly_review(db, owner, account, question, offset, minutes):
             accounts.c.owner == owner, accounts.c.id == account, accounts.c.host != ""
         )
     )
-    if window and window < 30:
+    if project:
+        tasks = [r for r in rows if r["task"] in ("принято", "предложено")]
+        summary.insert(
+            3,
+            f"Вложений: {sum(len(r['files']) for r in rows)}. Открытых задач: {len(tasks)}. Подтверждённых фактов: {sum(n.kind == 'fact' for n in active)}.",
+        )
+        for row in tasks:
+            cards.append(
+                dict(
+                    id=row["id"],
+                    key="task:" + row["id"],
+                    subject=row["subject"],
+                    label="Задача · " + row["task"],
+                    text=row["analysis"]["task"],
+                )
+            )
+        cards.extend(project_details(db, owner, account, rows, now))
+    elif window and window < 30:
         summary.append(f"Окно синхронизации: {window} дн. Переписка за месяц может быть неполной.")
     reply = "\n".join(summary) + sent_hint(db, owner, account)
     return dict(reply=reply, sources=cards[offset : offset + 10], total=len(cards))
+
+
+def project_name(question):
+    q = question.casefold()
+    return re.search(r'\bпроект(?:у|а|е)?\s*:?\s*[«„"]([^»“"]+)[»“"]', q)
 
 
 def mailbox_report(db, owner, account, question, offset, timezone_minutes):
@@ -243,6 +371,22 @@ def mailbox_report(db, owner, account, question, offset, timezone_minutes):
         q,
     ):
         return monthly_review(db, owner, account, q, offset, timezone_minutes)
+    match = project_name(q)
+    if match:
+        options = db.execute(
+            select(projects)
+            .join(accounts)
+            .where(accounts.c.owner == owner, projects.c.account == account)
+        )
+        found = [p for p in options if p.name.casefold() == match[1].strip()]
+        if len(found) == 1:
+            return project_report(db, owner, account, found[0], offset, timezone_minutes)
+        return dict(
+            reply="Откройте нужный проект в разделе «Проекты» и нажмите «Сводка Пикселя»."
+            if found
+            else "В этом ящике нет проекта с таким названием. Создайте его в разделе «Проекты».",
+            sources=[],
+        )
     if "без ответа" in q and not re.search(r"исходящ|отправлен|входящ|кому|кто", q):
         return report(db, owner, account, "both", offset, timezone_minutes)
     if "без ответа" in q and "входящ" in q:

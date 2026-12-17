@@ -32,6 +32,7 @@ function search(mail: Message[], terms: string[]) {
 }
 
 export function Projects({
+  review,
   account,
   mail,
   selected,
@@ -40,6 +41,7 @@ export function Projects({
   loading,
   failed,
 }: {
+  review: (id: string, name: string) => void;
   account: string;
   mail: Message[];
   selected: string;
@@ -222,6 +224,13 @@ export function Projects({
             <strong>{current.terms.join(", ")}</strong>
           </p>
           <div className="project-options">
+            <button
+              className="primary"
+              disabled={busy || loading || failed}
+              onClick={() => review(current.id, current.name)}
+            >
+              Сводка Пикселя
+            </button>
             <button disabled={busy} onClick={() => edit(current)}>
               Изменить правила
             </button>

@@ -40,6 +40,7 @@ for name in [
     "web/public/Manrope-LICENSE",
     "web/public/apple-touch-icon.png",
     "docs/workspace.png",
+    "docs/projects.png",
     "docs/workspace-dark.png",
     "docs/mobile.png",
     "docs/mobile-reader.png",

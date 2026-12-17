@@ -46,6 +46,13 @@ test("Проект собирает письма и материалы одно�
       .getByLabel("Слова или адреса через запятую")
       .fill("ОРБИТА, Рассылка");
     await click("Создать проект");
+    await click("Сводка Пикселя");
+    await expect(page.locator(".chat-answer")).toContainText("Проект «Дизайн»");
+    await expect(page.locator(".chat-answer")).toContainText("Вложений: 2");
+    await expect(page.locator(".chat-source").first()).toContainText(
+      "Сверить дизайн",
+    );
+    await click("Закрыть чат");
     await click("Вложения · 2");
     await expect(page.locator(".project-results button")).toHaveCount(2);
     await click("Задачи · 1");

@@ -67,7 +67,7 @@
     <main>
       <section class="hero">
         <div class="copy">
-          <div class="tag"><b>Open source</b> На вашем сервере</div>
+          <div class="tag"><b>Open source</b> На компьютере или сервере</div>
           <h1>Личный помощник<br /><span>для вашей почты</span></h1>
           <p>
             Соберите письма из разных ящиков.<br />Пиксель подскажет, кому пора ответить.
@@ -177,10 +177,10 @@
             <p>Оставьте в списке только письма, на которые нужно ответить.</p>
           </article>
           <article>
-            <div class="tag">Задачи</div>
+            <div class="tag">Проекты</div>
             <div class="print"><img src="sphere.webp" alt="" /></div>
             <h3>О чём договорились?</h3>
-            <p>Сохраните поручение вместе со сроком и цитатой из письма.</p>
+            <p>Откройте сводку проекта: Пиксель покажет сроки, задачи и письма с договорённостями.</p>
           </article>
           <article>
             <div class="tag">Черновики</div>
@@ -224,7 +224,8 @@
       <div class="tabs" id="screens" aria-label="Варианты интерфейса">
         <button aria-pressed="true">Светлый</button
         ><button aria-pressed="false">Тёмный</button
-        ><button aria-pressed="false">Мобильный</button>
+        ><button aria-pressed="false">Мобильный</button
+        ><button aria-pressed="false">Проекты</button>
       </div>
       <div id="preview">
         <img src="workspace.png" loading="lazy" alt="Входящие" />
@@ -236,6 +237,7 @@
             alt="Чтение письма на телефоне"
           />
         </div>
+        <img src="projects.png" loading="lazy" hidden alt="Сводка Пикселя по проекту «Орбита»" />
       </div>
     </dialog>
     <dialog id="install" aria-label="Установка">

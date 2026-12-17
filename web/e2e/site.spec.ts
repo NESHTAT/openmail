@@ -40,6 +40,8 @@ test("Сайт и интерактивный пример независимы �
   await page.getByRole("link", { name: "Интерфейс" }).click();
   await page.getByRole("button", { name: "Мобильный" }).click();
   await expect(page.locator("#preview div")).toBeVisible();
+  await page.getByRole("button", { name: "Проекты" }).click();
+  await expect(page.getByAltText(/Сводка Пикселя/)).toBeVisible();
   await page.getByRole("button", { name: "Закрыть" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Меню сайта" }).click();
