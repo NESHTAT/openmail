@@ -29,6 +29,7 @@ backend/main.py
 backend/memory.py
 backend/models.py
 backend/sandbox.py
+backend/search.py
 backend/status.py
 backend/worker.py
 compose.yaml
@@ -47,6 +48,7 @@ docs/mobile-reader.png
 docs/mobile.png
 docs/openmail-dark.svg
 docs/projects.png
+docs/search.png
 docs/workspace-dark.png
 docs/workspace.png
 migrations/env.py
@@ -102,6 +104,7 @@ tests/test_models.py
 tests/test_requests.py
 tests/test_projects.py
 tests/test_review.py
+tests/test_search.py
 tests/test_security.py
 tests/test_sessions.py
 uv.lock
@@ -115,6 +118,7 @@ web/e2e/journey.spec.ts
 web/e2e/mail-oauth.spec.ts
 web/e2e/notifications.spec.ts
 web/e2e/projects.spec.ts
+web/e2e/search.spec.ts
 web/e2e/site.spec.ts
 web/index.html
 web/package-lock.json
@@ -145,6 +149,7 @@ web/src/notifications.tsx
 web/src/projects.tsx
 web/src/settings.css
 web/src/settings.tsx
+web/src/search.tsx
 web/src/sidebar.css
 web/src/sidebar.tsx
 web/src/style.css

@@ -754,6 +754,23 @@ body:has(.shell, .boot) {
   gap: 6px;
   font-size: 14px;
 }
+.projects form.search-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 18px;
+}
+.search-filters select {
+  min-width: 0;
+  max-width: 100%;
+}
+.search-filters .latest {
+  display: flex;
+  align-items: center;
+  grid-column: 1/-1;
+}
+.projects .latest input {
+  flex: none;
+  width: auto;
+}
 .projects p {
   line-height: 1.55;
   margin: 14px 0;

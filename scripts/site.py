@@ -41,6 +41,7 @@ for name in [
     "web/public/apple-touch-icon.png",
     "docs/workspace.png",
     "docs/projects.png",
+    "docs/search.png",
     "docs/workspace-dark.png",
     "docs/mobile.png",
     "docs/mobile-reader.png",

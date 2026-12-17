@@ -28,7 +28,10 @@ type Source = {
 };
 export type Review = {
   question: string;
-  scope: { project: string } | { contacts: string[] };
+  scope:
+    | { project: string }
+    | { contacts: string[] }
+    | { filters: Record<string, string | boolean> };
 };
 type Turn = {
   scope?: Review["scope"];
@@ -255,6 +258,7 @@ export function Chat({
     "Открытые поручения",
     "Разбор недели и черновики",
     "Договорённости за месяц",
+    "Найди счета за последний месяц",
     "Вложения",
     "Что я обещал?",
   ];
