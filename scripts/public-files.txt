@@ -86,6 +86,7 @@ scripts/build_mac.py
 scripts/build_window.py
 scripts/check-fast.sh
 scripts/check_panel.py
+scripts/check_upgrade.py
 scripts/check_parser.py
 scripts/configure.py
 scripts/desktop.py
@@ -111,6 +112,7 @@ site/site.js
 site/sphere.webp
 tests/conftest.py
 tests/PanelCheck.swift
+tests/UpdateCheck.m
 tests/corpus.json
 tests/test_calendar.py
 tests/test_compose.py
