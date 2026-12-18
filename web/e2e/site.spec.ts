@@ -1,5 +1,87 @@
 import { expect, test, type Request } from "@playwright/test";
 
+test("Скачивание: система, архитектура, ручной выбор и мобильное демо", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18081";
+  const builds = [
+    ["macOS", "Apple Silicon · DMG", "macOS-arm64.dmg"],
+    ["Windows", "x64 · ZIP", "Windows-x86_64.zip"],
+    ["Linux", "Ubuntu 24.04 · x64 · DEB", "Linux-x86_64.deb"],
+  ];
+  await page.route(origin + "/?*", async (route) => {
+    const response = await route.fetch();
+    const links = builds
+      .map(
+        ([system, format, file]) =>
+          `<a data-system="${system}" href="/OpenMail-${file}"><span>${format}</span></a>`,
+      )
+      .join("");
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace(
+        '<strong id="release">Приложение готовится к выпуску</strong>',
+        `<div class="downloads">${links}</div>`,
+      ),
+    });
+  });
+  await page.addInitScript(() => {
+    const params = new URLSearchParams(location.search);
+    Object.defineProperties(navigator, {
+      userAgent: { value: params.get("ua") },
+      maxTouchPoints: { value: Number(params.get("touch")) },
+      userAgentData: {
+        value: params.has("cpu")
+          ? {
+              platform: params.get("platform"),
+              getHighEntropyValues: async () => ({
+                architecture: params.get("cpu"),
+                bitness: "64",
+              }),
+            }
+          : undefined,
+      },
+    });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const primary = page.locator(".actions .cta");
+  for (const [index, ua] of [
+    "Macintosh; Intel Mac OS X",
+    "Windows NT 10.0; Win64; x64",
+    "X11; Linux x86_64",
+  ].entries()) {
+    const [system, format, file] = builds[index];
+    await page.goto(`${origin}/?ua=${encodeURIComponent(ua)}`);
+    await expect(primary).toHaveText("Скачать для " + system);
+    await expect(primary).toHaveAttribute("href", origin + "/OpenMail-" + file);
+    await expect(page.locator("#build-format")).toHaveText(format);
+    await page.getByText("Другие системы").click();
+    await expect(page.locator("#install .downloads a")).toHaveCount(3);
+    await page.keyboard.press("Escape");
+  }
+  for (const params of [
+    "ua=Macintosh&platform=macOS&cpu=x86",
+    "ua=Linux+aarch64",
+    "ua=CrOS",
+    "ua=Unknown",
+  ]) {
+    await page.goto(`${origin}/?${params}`);
+    await expect(primary).toHaveAttribute("href", "#install");
+    await primary.click();
+    await expect(page.locator("#install")).toBeVisible();
+  }
+  await page.setViewportSize({ width: 320, height: 680 });
+  for (const ua of ["iPhone", "Linux; Android", "Macintosh; Intel Mac OS X"]) {
+    await page.goto(`${origin}/?ua=${encodeURIComponent(ua)}&touch=5`);
+    await expect(primary).toHaveAttribute("href", "#example");
+    await primary.click();
+    await expect(page.locator("#example")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByText("Для компьютера", { exact: true }).click();
+    await expect(page.locator("#install")).toBeVisible();
+  }
+});
+
 test("Интерфейс: быстрая смена экранов без скачков окна", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("http://127.0.0.1:18081/#tour");

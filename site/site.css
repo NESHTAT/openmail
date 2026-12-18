@@ -231,6 +231,20 @@ h2 span {
 .actions {
   justify-content: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.actions a {
+  border-radius: 999px;
+}
+.build-info {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.build-info a {
+  margin-left: 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .github,
 .actions a {
