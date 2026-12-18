@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from .db import accounts, documents, memory, projects
+from .db import accounts, documents, memory, projects, visible_folder, visible_unread
 from .db import messages as m
 from .followups import inferred_cards, report, scan, sent_hint
 from .memory import entries
@@ -58,7 +58,7 @@ def weekly_review(db, owner, account, offset):
     stmt = (
         select(m.c.id, m.c.subject, m.c.sender, m.c.analysis, m.c.task, m.c.draft)
         .join(accounts)
-        .where(accounts.c.owner == owner, m.c.account == account, m.c.folder == "INBOX", recent)
+        .where(accounts.c.owner == owner, m.c.account == account, visible_folder == "INBOX", recent)
         .order_by(m.c.received.desc(), m.c.id)
     )
     for r in db.execute(stmt):
@@ -268,7 +268,7 @@ def project_details(db, owner, account, rows, now):
             .where(
                 accounts.c.owner == owner,
                 m.c.account == account,
-                m.c.folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+                visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]),
             )
             .order_by(documents.c.message, documents.c.part)
         )
@@ -533,7 +533,7 @@ def ask(db, owner, account, question):
         .where(
             accounts.c.owner == owner,
             m.c.account == account,
-            m.c.folder.in_(["INBOX", "SENT", "ARCHIVE"]),
+            visible_folder.in_(["INBOX", "SENT", "ARCHIVE"]),
         )
     )
     attachment = re.match(
@@ -547,7 +547,7 @@ def ask(db, owner, account, question):
             .where(
                 accounts.c.owner == owner,
                 m.c.account == account,
-                m.c.folder.in_(["INBOX", "SENT", "ARCHIVE"]),
+                visible_folder.in_(["INBOX", "SENT", "ARCHIVE"]),
             )
             .order_by(m.c.received.desc(), documents.c.part)
         )
@@ -594,7 +594,7 @@ def ask(db, owner, account, question):
         return {"title": "Подтверждённая память", "sources": hits}
     if re.search(r"непрочитан|новые письма|unread", q):
         title = "Непрочитанные письма"
-        stmt = stmt.where(m.c.unread == 1, m.c.folder == "INBOX")
+        stmt = stmt.where(visible_unread == 1, visible_folder == "INBOX")
 
         def select_text(r):
             return r.analysis["summary"] or r.sender
@@ -611,7 +611,7 @@ def ask(db, owner, account, question):
                 f"{r.task}: {r.analysis['task']}" if r.task in ("принято", "предложено") else None
             )
     elif re.search("недел|сегодня|сводк|digest|today|week", q):
-        stmt = stmt.where(m.c.folder == "INBOX")
+        stmt = stmt.where(visible_folder == "INBOX")
         now = datetime.now(UTC)
         week = bool(re.search("недел|week", q))
         since = (

@@ -6,7 +6,7 @@ from email.utils import getaddresses
 
 from sqlalchemy import case, select
 
-from .db import accounts, messages
+from .db import accounts, messages, visible_folder
 from .memory import entries
 
 PROMISE = re.compile(
@@ -124,7 +124,7 @@ def scan(db, owner, account, *, period=None, search_body=False):
     stmt = (
         select(
             messages.c.id,
-            messages.c.folder,
+            visible_folder.label("folder"),
             messages.c.subject,
             messages.c.sender,
             messages.c.recipients,
@@ -139,7 +139,7 @@ def scan(db, owner, account, *, period=None, search_body=False):
         .where(
             accounts.c.owner == owner,
             messages.c.account == account,
-            messages.c.folder.in_(["INBOX", "SENT", "ARCHIVE"]),
+            visible_folder.in_(["INBOX", "SENT", "ARCHIVE"]),
         )
         .order_by(messages.c.received.desc(), messages.c.id)
     )

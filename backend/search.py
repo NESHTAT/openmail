@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .db import accounts, documents, projects
+from .db import accounts, documents, projects, visible_folder
 from .db import messages as m
 
 KINDS = {
@@ -204,7 +204,7 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
     stmt = (
         select(
             m.c.id,
-            m.c.folder,
+            visible_folder.label("folder"),
             m.c.subject,
             m.c.sender,
             m.c.recipients,
@@ -216,7 +216,7 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         .where(
             accounts.c.owner == owner,
             m.c.account == account,
-            m.c.folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+            visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]),
         )
     )
     if filters.start:

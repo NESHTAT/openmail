@@ -4,6 +4,7 @@ import { Memory, Remember, Deadlines } from "./memory";
 import { AddEvent, Calendar, TodayEvents } from "./calendar";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
+import { Actions, useSelection } from "./organize";
 import { Settings } from "./settings";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
@@ -59,6 +60,7 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  local_folders?: Record<string, string> | null;
   protocol?: string | null;
   smtp_host?: string | null;
   smtp_port?: number | null;
@@ -97,6 +99,10 @@ export type Me = {
   };
 };
 export type Message = {
+  local_revision: number;
+  local_folder: string | null;
+  source_folder: string;
+  local_unread: number | null;
   contacts?: Record<string, string>;
   pending_contacts?: string[];
   account: string;
@@ -1163,6 +1169,11 @@ function Workspace({
       )
     : list;
   const folder = folders[tab];
+  const selection = useSelection();
+  const title = a.local_folders?.[tab] ?? (tab === "Все" ? "Входящие" : tab);
+  useEffect(() => {
+    if (tab.startsWith("local:") && !a.local_folders?.[tab]) filter("Все");
+  }, [tab, a.local_folders]);
   const folderStatus = a.folders?.[folder];
   const enabled = !!folderStatus && folderStatus !== "off";
   const [insights, toggle] = useState(true);
@@ -1196,6 +1207,7 @@ function Workspace({
     return () => window.removeEventListener("keydown", find);
   }, []);
   function navigate(name: string) {
+    selection.set(null);
     if (name === "compose") {
       write("new");
       return;
@@ -1212,6 +1224,7 @@ function Workspace({
   const [revision, reset] = useState(0);
   const reader = useRef<HTMLDivElement>(null);
   function open(id: string, part?: number) {
+    selection.set(null);
     if (part === undefined)
       requestAnimationFrame(() => reader.current?.scrollTo(0, 0));
     setTool("");
@@ -1235,7 +1248,14 @@ function Workspace({
     ...Object.fromEntries(
       Object.entries(folders).map(([label, role]) => [
         label,
-        (m: Message) => m.folder === role,
+        (m: Message) =>
+          m.folder === role && !m.local_folder?.startsWith("local:"),
+      ]),
+    ),
+    ...Object.fromEntries(
+      Object.keys(a.local_folders ?? {}).map((key) => [
+        key,
+        (m: Message) => m.local_folder === key,
       ]),
     ),
   };
@@ -1305,7 +1325,7 @@ function Workspace({
   }
   const filtered = mail.filter(
     (m) =>
-      filters[tab](m) &&
+      filters[tab]?.(m) &&
       [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
         .join(" ")
         .toLowerCase()
@@ -1353,7 +1373,12 @@ function Workspace({
   function showSource(id: string, part?: number) {
     query("");
     const source = mail.find((m) => m.id === id);
-    if (!unified) filter(folderLabel(source?.folder || "INBOX"));
+    if (!unified)
+      filter(
+        source?.local_folder?.startsWith("local:")
+          ? source.local_folder
+          : folderLabel(source?.folder || "INBOX"),
+      );
     open(id, part);
     requestAnimationFrame(() =>
       document
@@ -1387,6 +1412,7 @@ function Workspace({
               read(false);
             }}
             onChange={(e) => {
+              selection.set(null);
               query(e.target.value);
               open("");
             }}
@@ -1473,7 +1499,7 @@ function Workspace({
         >
           <section className="inbox">
             <div className="bar">
-              <h2>{tab === "Все" ? "Входящие" : tab}</h2>
+              <h2>{title}</h2>
               {!loading && <b>{filtered.length + standalone.length}</b>}
               <div className="filter">
                 <CategoryPicker
@@ -1481,7 +1507,7 @@ function Workspace({
                   value={tab}
                   options={Object.keys(filters)}
                   display={(key) =>
-                    sectionLabel(key) +
+                    (a.local_folders?.[key] ?? sectionLabel(key)) +
                     (counts[key] === undefined ? "" : ` · ${counts[key]}`)
                   }
                   onChange={navigate}
@@ -1489,8 +1515,19 @@ function Workspace({
                 />
               </div>
             </div>
+            <Actions
+              box={a}
+              rows={filtered}
+              selection={selection}
+              tab={tab}
+              navigate={navigate}
+              unified={unified}
+            />
             {folder === "ARCHIVE" && a.protocol === "ews" ? (
-              <p>Архив Exchange через EWS пока недоступен.</p>
+              <p>
+                Показан локальный архив. Синхронизация архива EWS пока
+                недоступна.
+              </p>
             ) : (
               folder &&
               (a.host || !enabled) && (
@@ -1566,15 +1603,21 @@ function Workspace({
                   <Skeleton />
                 </>
               ) : matches.length ? (
-                matches.map((m) => (
+                (selection.picked ? filtered : matches).map((m) => (
                   <button
                     key={m.id}
                     className={
-                      "letter " + (m === head && !tool ? "active" : "")
+                      "letter " +
+                      (m === head && !tool && !selection.picked ? "active" : "")
                     }
-                    onClick={() => open(m.id)}
+                    aria-pressed={selection.picked?.some(
+                      (row) => row.id === m.id,
+                    )}
+                    onClick={() =>
+                      selection.picked ? selection.toggle(m) : open(m.id)
+                    }
                   >
-                    {m === head && !tool && (
+                    {m === head && !tool && !selection.picked && (
                       <motion.i
                         className="selected-letter"
                         layoutId="current-letter"
@@ -1585,9 +1628,17 @@ function Workspace({
                         }}
                       />
                     )}
-                    <Avatar
-                      sender={m.folder === "SENT" ? m.recipients : m.sender}
-                    />
+                    {selection.picked ? (
+                      <span className="pick" aria-hidden>
+                        {selection.picked.some((row) => row.id === m.id)
+                          ? "✓"
+                          : ""}
+                      </span>
+                    ) : (
+                      <Avatar
+                        sender={m.folder === "SENT" ? m.recipients : m.sender}
+                      />
+                    )}
                     <div>
                       {unified && (
                         <small className="feed-address">
@@ -1603,9 +1654,18 @@ function Workspace({
                             ? `Кому: ${m.recipients}`
                             : m.sender}
                         </b>
-                        {grouped
-                          .get(threadKey(m))!
-                          .some((t) => t.folder === m.folder && t.unread) ? (
+                        {(
+                          selection.picked
+                            ? !!m.unread
+                            : grouped
+                                .get(threadKey(m))!
+                                .some(
+                                  (t) =>
+                                    t.folder === m.folder &&
+                                    t.local_folder === m.local_folder &&
+                                    t.unread,
+                                )
+                        ) ? (
                           <i aria-label="Новое" />
                         ) : null}
                         <small>
@@ -1740,7 +1800,7 @@ function Workspace({
               <Mail />
               <span>{context.login}</span>
               <ChevronRight />
-              {tool || (tab === "Все" ? "Входящие" : tab)}
+              {tool || title}
               {tool ? (
                 <button
                   className="push"
