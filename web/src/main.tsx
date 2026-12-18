@@ -8,6 +8,7 @@ import { Settings } from "./settings";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
+import { QuickSearch } from "./quick-search";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
 import { Composer, useLetters } from "./compose";
@@ -1014,17 +1015,19 @@ function Workspace({
     read(false);
     setChat(false);
   }, [briefingRequest]);
-  const searchField = useRef<HTMLInputElement>(null);
+  const [quick, setQuick] = useState(false);
   useEffect(() => {
     function find(event: KeyboardEvent) {
       if (
         (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "k" &&
-        !document.querySelector("dialog[open]")
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        (event.code === "KeyK" || event.key.toLowerCase() === "k") &&
+        !document.querySelector("dialog:modal")
       ) {
         event.preventDefault();
-        searchField.current?.focus();
-        searchField.current?.select();
+        setQuick(true);
       }
     }
     window.addEventListener("keydown", find);
@@ -1198,13 +1201,21 @@ function Workspace({
     <>
       <header className="topbar">
         <Brand />
-        <label className="finder">
-          <Search />
+        <div className="finder">
+          <button
+            type="button"
+            className="quick-trigger"
+            aria-label="Быстрый поиск"
+            title="Быстрый поиск по ящику"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Meta+k Control+k"
+            onClick={() => setQuick(true)}
+          >
+            <Search />
+          </button>
           <input
-            ref={searchField}
             type="search"
             aria-label="Поиск по почте"
-            aria-keyshortcuts="Meta+k Control+k"
             placeholder="Поиск по почте"
             value={q}
             onFocus={() => {
@@ -1216,8 +1227,12 @@ function Workspace({
               open("");
             }}
           />
-          {!q && <kbd>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>}
-        </label>
+          {!q && (
+            <kbd aria-hidden="true" onClick={() => setQuick(true)}>
+              {/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
+            </kbd>
+          )}
+        </div>
         <button
           className="chat-launch"
           aria-label="Ассистент"
@@ -1234,6 +1249,26 @@ function Workspace({
         </button>
         {controls}
       </header>
+      {quick && (
+        <QuickSearch
+          mail={list}
+          mailbox={a.login || "Демоящик"}
+          loading={isLoading}
+          failed={isError}
+          close={() => setQuick(false)}
+          open={(id, part) => {
+            setChat(false);
+            showSource(id, part);
+          }}
+          navigate={(name, address) => {
+            setChat(false);
+            if (name === "settings" || name === "connect")
+              return choose(name === "settings" ? name : "");
+            if (name === "Контакты") selectPeople(address ? [address] : []);
+            navigate(name);
+          }}
+        />
+      )}
       <main className="desk">
         {writing && (
           <Composer
@@ -2003,17 +2038,17 @@ function App() {
   if (me.isSuccess && !me.data) return <Auth />;
   return (
     <>
-      {me.isPending ? null : me.isError ? (
-        "Сервер недоступен"
-      ) : (
-        me.data && (
-          <Cabinet
-            key={me.data.email}
-            me={me.data}
-            updated={me.dataUpdatedAt}
-          />
-        )
-      )}
+      {me.isPending
+        ? null
+        : me.isError
+          ? "Сервер недоступен"
+          : me.data && (
+              <Cabinet
+                key={me.data.email}
+                me={me.data}
+                updated={me.dataUpdatedAt}
+              />
+            )}
     </>
   );
 }
