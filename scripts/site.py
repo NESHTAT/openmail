@@ -73,7 +73,7 @@ if args.released:
             f'<div class="release-version">OpenMail {args.tag[1:]}</div>'
             '<div class="downloads">'
             + "".join(
-                f'<a href="{url}/releases/download/{args.tag}/OpenMail-{name}.{ext}"><b>{system}</b><span>{arch} · {ext.upper()}</span></a>'
+                f'<a data-system="{system}" href="{url}/releases/download/{args.tag}/OpenMail-{name}.{ext}"><b>{system}</b><span>{arch} · {ext.upper()}</span></a>'
                 for system, arch, name, ext in platforms
             )
             + "</div>"
