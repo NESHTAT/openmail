@@ -1064,6 +1064,15 @@ body:has(.shell, .boot) {
   width: 100%;
   margin: 0;
 }
+.mail-connect .exchange-host {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.mail-connect .exchange-host input {
+  color: var(--ink);
+}
 .mail-connect .category-trigger {
   height: 44px;
   justify-content: space-between;

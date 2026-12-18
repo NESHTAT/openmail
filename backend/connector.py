@@ -92,8 +92,25 @@ def hosts():
     return [h.strip().lower() for h in os.getenv("IMAP_HOSTS", "").split(",") if h.strip()]
 
 
+def desktop_custom_imap():
+    return os.getenv("OPENMAIL_DESKTOP_CUSTOM_IMAP") == "1"
+
+
+def custom_host(host):
+    if not 1 <= len(host) <= 253 or host in PROVIDERS:
+        return False
+    labels = host.split(".")
+    return (
+        len(labels) >= 2
+        and labels[-1].isalpha()
+        and len(labels[-1]) >= 2
+        and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s) for s in labels)
+    )
+
+
 def resolve(host):
-    if host not in hosts() or not re.fullmatch(r"[a-z0-9.-]+", host):
+    allowed = host in hosts() or (desktop_custom_imap() and custom_host(host))
+    if not allowed or not re.fullmatch(r"[a-z0-9.-]+", host):
         raise ValueError()
     addresses = [
         ipaddress.ip_address(x[4][0])

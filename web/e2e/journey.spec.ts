@@ -1,6 +1,72 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
+test("Exchange: свой сервер, формат адреса и проверка до сохранения", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    await page.route("**/api/me", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          custom_imap: true,
+          hosts: ["outlook.office365.com"],
+        },
+      });
+    });
+    await page.route("**/api/accounts", async (route) => {
+      expect(route.request().postDataJSON()).toEqual({
+        login: "CORP\\demo",
+        password: "fixture",
+        host: "mail.example.org",
+        days: 7,
+        exchange: true,
+      });
+      await route.fulfill({
+        status: 400,
+        json: { detail: "Exchange отклонил вход." },
+      });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin + "/app");
+    await page.getByLabel("Адрес почты или логин").fill("CORP\\demo");
+    await page.getByRole("button", { name: /Выберите сервер IMAP/ }).click();
+    await page
+      .getByRole("menuitemradio", { name: "Exchange — свой сервер" })
+      .click();
+    const host = page.getByLabel("Сервер Exchange");
+    await host.fill("https://mail.example.org/owa");
+    await expect(page.getByRole("alert")).toContainText("без порта и пути");
+    await expect(page.getByLabel("Пароль Exchange")).toHaveCount(0);
+    await host.fill("Mail.Example.org");
+    await page.getByLabel("Пароль Exchange").fill("fixture");
+    await page.getByRole("button", { name: "Проверить и подключить" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Exchange отклонил вход.");
+    await host.fill("other.example.org");
+    await expect(page.getByLabel("Пароль Exchange")).toHaveValue("");
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
+
 test("Регистрация без SMTP → onboarding → task → draft → reload → removal", async ({
   page,
 }) => {

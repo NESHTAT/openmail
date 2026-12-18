@@ -19,7 +19,15 @@ from .auth import cipher, now, router, throttle, user
 from .calendar import calendar_rows
 from .calendar import router as calendar_router
 from .compose import router as compose_router
-from .connector import PROVIDERS, hosts, suggested_host
+from .connector import (
+    PROVIDERS,
+    AuthorizationExpired,
+    Imap,
+    custom_host,
+    desktop_custom_imap,
+    hosts,
+    suggested_host,
+)
 from .db import accounts as a
 from .db import documents, engine, events, letters, memory, projects
 from .db import messages as m
@@ -125,6 +133,7 @@ def me(u=Depends(user)):
             email=u.email,
             accounts=[dict(r, smtp=server(r)) for r in rows.mappings()],
             hosts=hosts(),
+            custom_imap=desktop_custom_imap(),
             providers=PROVIDERS,
             oauth=oauth_options(),
             ai=active(c, u.id),
@@ -134,6 +143,7 @@ def me(u=Depends(user)):
 
 class Account(BaseModel):
     host: str = ""
+    exchange: bool = False
     login: str = Field(default="", max_length=254, pattern=r"^[^\x00-\x1f]*$")
     password: str = Field(default="", max_length=512, pattern=r"^[^\x00-\x1f]*$")
     days: Literal[7, 30, 90] = 7
@@ -147,13 +157,35 @@ def add(b: Account, request: Request, u=Depends(user)):
         b = Account(demo=True, login="Демонстрация")
     else:
         b.login = b.login.strip()
+        b.host = b.host.strip().lower()
         suggested = suggested_host(b.login)
         if suggested and b.host and b.host != suggested:
             raise HTTPException(400, "Сервер IMAP не соответствует адресу почты")
         b.host = b.host or suggested or ""
         if b.host == "outlook.office365.com":
             raise HTTPException(400, "Используйте вход через Microsoft")
-        if b.host not in hosts() or not b.login or not b.password:
+        if not b.login or not b.password:
+            raise HTTPException(400, "Введите логин и пароль")
+        if b.exchange:
+            if not custom_host(b.host):
+                raise HTTPException(
+                    400, "Укажите DNS-имя своего сервера Exchange без https://, порта и пути."
+                )
+            if not desktop_custom_imap() and b.host not in hosts():
+                raise HTTPException(400, "Сервер Exchange не разрешён в IMAP_HOSTS.")
+            try:
+                with Imap(b.host, b.login, b.password).inbox():
+                    pass
+            except AuthorizationExpired:
+                raise HTTPException(
+                    400, "Exchange отклонил вход. Проверьте логин, пароль и разрешение IMAP LOGIN."
+                ) from None
+            except Exception:
+                raise HTTPException(
+                    400,
+                    "Не удалось открыть входящие. Проверьте публичное имя сервера, IMAP, TLS-сертификат и порт 993.",
+                ) from None
+        elif b.host not in hosts():
             raise HTTPException(400, "Проверьте параметры IMAP и список разрешённых серверов")
     id = secrets.token_hex(16)
     with engine.begin() as c:

@@ -93,6 +93,49 @@ def stand(monkeypatch, mail_tls):
             thread.join()
 
 
+def test_custom_exchange_preflight(register, monkeypatch, stand):
+    c = register[0]()
+    params = dict(exchange=True, login=r"CORP\demo", host=" IMAP.Example.org ", password="fixture")
+    monkeypatch.setenv("IMAP_HOSTS", "imap.gmail.com")
+    assert c.post("/api/accounts", json=params).status_code == 400
+    monkeypatch.setenv("OPENMAIL_DESKTOP_CUSTOM_IMAP", "1")
+    assert c.get("/api/me").json()["custom_imap"]
+    stand["expired"] = True
+    assert c.post("/api/accounts", json=params).status_code == 400
+    assert not c.get("/api/me").json()["accounts"]
+    stand["expired"] = False
+    assert c.post("/api/accounts", json=params).is_success
+    assert stand["selected"] == [b"EXAMINE INBOX"]
+    box = c.get("/api/me").json()["accounts"][0]
+    assert box["host"] == "imap.example.org" and box["login"] == params["login"]
+    assert box["smtp"] is None and "secret" not in box
+
+
+def test_custom_exchange_host_boundaries(monkeypatch):
+    monkeypatch.setenv("OPENMAIL_DESKTOP_CUSTOM_IMAP", "1")
+    monkeypatch.setenv("IMAP_HOSTS", "")
+    for host in (
+        "127.0.0.1",
+        "localhost",
+        "mail.example.org/owa",
+        "https://mail.example.org",
+        "mail.example.org:993",
+        "bad..example.org",
+        "outlook.office365.com",
+    ):
+        assert not connector.custom_host(host)
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *args, **kw: [(0, 0, 0, 0, ("10.0.0.2", 993))]
+    )
+    with pytest.raises(ValueError):
+        connector.resolve("mail.example.org")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kw: [(0, 0, 0, 0, ("8.8.8.8", 993))])
+    assert connector.resolve("mail.example.org") == "8.8.8.8"
+    monkeypatch.delenv("OPENMAIL_DESKTOP_CUSTOM_IMAP")
+    with pytest.raises(ValueError):
+        connector.resolve("mail.example.org")
+
+
 def test_provider_selection(register, monkeypatch):
     c = register[0]()
     params = dict(login=" Test@YA.RU ", password="test-secret")
