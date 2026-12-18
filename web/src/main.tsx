@@ -11,7 +11,7 @@ import { SmartSearch } from "./search";
 import { QuickSearch } from "./quick-search";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
-import { Composer, useLetters, type Source } from "./compose";
+import { Composer, useLetters, deliveryLabels, type Source } from "./compose";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -59,6 +59,7 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  smtp?: string | null;
   next_event?: string | null;
   next_due?: string | null;
   arrival?: number | null;
@@ -257,7 +258,8 @@ function Connect({
       >
         <h2>Подключите почту</h2>
         <small>
-          OpenMail не отмечает письма прочитанными и не отправляет ответы.
+          OpenMail не отмечает письма прочитанными. Отправка через SMTP требует
+          подтверждения.
         </small>
         <input
           name="login"
@@ -996,9 +998,11 @@ function Workspace({
   }>();
   const letters = useLetters(a.id);
   const standalone =
-    tab === "Черновики"
-      ? (letters.data ?? []).filter((row) =>
-          row.subject.toLowerCase().includes(q.toLowerCase()),
+    tab === "Черновики" || tab === "Исходящие"
+      ? (letters.data ?? []).filter(
+          (row) =>
+            Boolean(row.delivery) === (tab === "Исходящие") &&
+            row.subject.toLowerCase().includes(q.toLowerCase()),
         )
       : [];
   const [tool, setTool] = useState(
@@ -1092,6 +1096,7 @@ function Workspace({
     Обещания: (m) => m.analysis.promises?.length,
     Поручения: (m) => ["предложено", "принято"].includes(m.task),
     Черновики: (m) => m.draft,
+    Исходящие: () => false,
     Вложения: (m) => !["TRASH", "JUNK"].includes(m.folder) && m.files.length,
     ...Object.fromEntries(
       Object.entries(folders).map(([label, role]) => [
@@ -1107,7 +1112,8 @@ function Workspace({
     ]),
   );
   delete counts["Общая лента"];
-  counts["Черновики"] += letters.data?.length ?? 0;
+  for (const row of letters.data ?? [])
+    counts[row.delivery ? "Исходящие" : "Черновики"]++;
   useEffect(() => {
     if (!navigator.userAgent.includes("OpenMailMac/")) return;
     // The native panel reads a snapshot on demand, never a session token or message body.
@@ -1296,6 +1302,7 @@ function Workspace({
       <main className="desk">
         {(writing || response) && (
           <Composer
+            smtp={(response?.box ?? a).smtp}
             source={response?.source}
             account={response?.box.id ?? a.id}
             login={(response?.box ?? a).login || "Демоящик"}
@@ -1389,9 +1396,10 @@ function Workspace({
               </small>
             )}
             <div className="letters" key={tab + ":" + loading}>
-              {tab === "Черновики" && letters.isError && (
-                <p role="alert">Не удалось загрузить новые письма.</p>
-              )}
+              {(tab === "Черновики" || tab === "Исходящие") &&
+                letters.isError && (
+                  <p role="alert">Не удалось загрузить новые письма.</p>
+                )}
               {standalone.map((row) => (
                 <button
                   key={row.id}
@@ -1400,8 +1408,10 @@ function Workspace({
                 >
                   <strong>{row.subject || "Без темы"}</strong>
                   <small>
-                    Новое письмо ·{" "}
-                    {new Date(row.updated * 1000).toLocaleString("ru")}
+                    {row.delivery
+                      ? deliveryLabels[row.delivery]
+                      : "Новое письмо"}{" "}
+                    · {new Date(row.updated * 1000).toLocaleString("ru")}
                   </small>
                 </button>
               ))}

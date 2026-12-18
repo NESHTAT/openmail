@@ -16,6 +16,21 @@ dialog.composer {
   border: 1px solid var(--line);
   border-radius: 14px;
 }
+.delivery-details {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  max-height: 42dvh;
+  overflow: auto;
+}
+.delivery-details p {
+  margin: 6px 0;
+  color: var(--ink);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
 .composer dialog input {
   display: block;
   width: 100%;

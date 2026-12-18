@@ -114,6 +114,28 @@ test("Новое письмо: форматирование, вложение, �
     await click("Сохранить и закрыть");
     await expect(page.locator(".letters")).toContainText("Другой текст");
     await expect(page.locator(".letters")).toContainText("Новая версия");
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.locator(".letters").getByText("Новая версия").click();
+    await dialog.getByLabel("Скрытая копия").fill("private@example.org");
+    await click("Проверить отправку");
+    const confirmation = page.getByRole("dialog", {
+      name: "Подтверждение отправки",
+    });
+    await expect(confirmation).toContainText("private@example.org");
+    await expect(confirmation).toContainText("План.txt");
+    await click("Отмена");
+    await expect(dialog.getByLabel("Кому")).toHaveValue("anna@example.org");
+    await click("Проверить отправку");
+    await click("Проверить без отправки");
+    await expect(dialog.getByRole("status")).toContainText(
+      "Демо · без отправки",
+    );
+    await click("Закрыть");
+    await click("Исходящие");
+    await page.locator(".letters").getByText("Новая версия").click();
+    const receipt = page.getByRole("dialog", { name: "Исходящие" });
+    await expect(receipt).toContainText("План.txt");
+    await expect(receipt.getByRole("textbox")).toHaveCount(0);
   } finally {
     await post("security?delete=true", { password });
   }

@@ -1,15 +1,10 @@
 import socket
 import socketserver
-import ssl
 import threading
-from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from time import perf_counter
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from backend import connector, worker
@@ -71,33 +66,7 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
 
 
 @pytest.fixture
-def stand(monkeypatch, tmp_path):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "imap.example.org")])
-    start = datetime.now(UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .issuer_name(name)
-        .subject_name(name)
-        .public_key(key.public_key())
-        .serial_number(42)
-        .not_valid_before(start - timedelta(days=1))
-        .not_valid_after(start + timedelta(days=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("imap.example.org")]), False)
-        .sign(key, hashes.SHA256())
-    )
-    path = tmp_path / "fixture.pem"
-    path.write_bytes(
-        cert.public_bytes(serialization.Encoding.PEM)
-        + key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(path)
-    monkeypatch.setenv("SSL_CERT_FILE", str(path))
+def stand(monkeypatch, mail_tls):
     msg = EmailMessage()
     msg["Message-ID"] = "<same@example.org>"
     msg["Subject"] = "Проект"
@@ -107,7 +76,7 @@ def stand(monkeypatch, tmp_path):
         server.state = dict(
             ids=[1, 2], epoch=10, flags=b"", reads=0, fail=False, message=msg.as_bytes()
         )
-        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        server.socket = mail_tls.wrap_socket(server.socket, server_side=True)
         connect = socket.create_connection
         monkeypatch.setattr(connector, "resolve", lambda host: "127.0.0.1")
         monkeypatch.setattr(

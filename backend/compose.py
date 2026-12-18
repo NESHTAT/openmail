@@ -1,4 +1,4 @@
-"""Unsent letters. No SMTP connection or remote images."""
+"""Versioned drafts, EML export and confirmed submission."""
 
 import base64
 import hashlib
@@ -15,12 +15,13 @@ from typing import Annotated, Literal
 from bs4 import BeautifulSoup, NavigableString
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from pydantic import BaseModel, Field, StrictBool, model_validator
+from sqlalchemy import case, select
 
 from .attachments import DEMO_DATA, DEMO_NAME, DEMO_SCAN, owned
 from .auth import now, throttle, user
 from .db import accounts, engine, letters, messages
+from .delivery import envelope, server, submit
 from .mail_oauth import mailbox
 
 router = APIRouter(prefix="/api/letters")
@@ -240,6 +241,11 @@ def prepare(
         ) from None
 
 
+def interrupted():
+    # A terminated process cannot finalize its claim. Never resubmit it.
+    return (letters.c.delivery == "sending") & (letters.c.updated < now() - 1800)
+
+
 @router.get("/{box}")
 def listing(box: str, u=Depends(user)):
     with engine.connect() as db:
@@ -249,6 +255,7 @@ def listing(box: str, u=Depends(user)):
                 letters.c.content["subject"].as_string().label("subject"),
                 letters.c.updated,
                 letters.c.revision,
+                case((interrupted(), "unknown"), else_=letters.c.delivery).label("delivery"),
             )
             .where(scope(box, u.id))
             .order_by(letters.c.updated.desc())
@@ -270,7 +277,10 @@ def load(box, uid, owner):
 
 @router.get("/{box}/{uid}")
 def read(box: str, uid: str, u=Depends(user)):
-    return load(box, uid, u.id)
+    row = load(box, uid, u.id)
+    if row["delivery"] == "sending" and row["updated"] < now() - 1800:
+        row["delivery"] = "unknown"
+    return row
 
 
 @router.post("/{box}/{uid}")
@@ -291,7 +301,12 @@ def save(box: str, uid: str, b: Draft, u=Depends(user)):
             db.execute(letters.insert().values(id=uid, account=box, **values))
         elif not db.execute(
             letters.update()
-            .where(scope(box, u.id), letters.c.id == uid, letters.c.revision == b.revision)
+            .where(
+                scope(box, u.id),
+                letters.c.id == uid,
+                letters.c.revision == b.revision,
+                letters.c.delivery.is_(None) | (letters.c.delivery == "failed"),
+            )
             .values(**values)
         ).rowcount:
             raise HTTPException(
@@ -305,17 +320,17 @@ def delete(box: str, uid: str, revision: int, u=Depends(user)):
     with engine.begin() as db:
         if not db.execute(
             letters.delete().where(
-                scope(box, u.id), letters.c.id == uid, letters.c.revision == revision
+                scope(box, u.id),
+                letters.c.id == uid,
+                letters.c.revision == revision,
+                letters.c.delivery.is_distinct_from("sending") | interrupted(),
             )
         ).rowcount:
             raise HTTPException(409, "Черновик изменён или удалён. Обновите список.")
 
 
-@router.get("/{box}/{uid}/draft.eml")
-def download(box: str, uid: str, revision: int, u=Depends(user)):
-    row = load(box, uid, u.id)
-    if row["revision"] != revision:
-        raise HTTPException(409, "Черновик изменился. Откройте его заново.")
+def render(row):
+    uid = row["id"]
     body = row["content"]
     msg = EmailMessage(policy=SMTP)
     msg["X-Unsent"] = "1"
@@ -345,11 +360,11 @@ def download(box: str, uid: str, revision: int, u=Depends(user)):
                 tag.insert_after(" <" + tag["href"] + ">")
         else:
             tag.insert_after("\t" if tag.name in ("td", "th") else "\n")
-    msg.set_content(soup.get_text().strip() or " ")
+    msg.set_content(soup.get_text().strip() or " ", cte="base64")
     for i, item in enumerate(row["files"]):
         if item["image"]:
             html += f'<p><img src="cid:{uid}.{i}@openmail.invalid"></p>'
-    msg.add_alternative(html, subtype="html")
+    msg.add_alternative(html, subtype="html", cte="base64")
     rich = msg.get_payload()[1]
     for i, item in enumerate(row["files"]):
         data = base64.b64decode(item["data"])
@@ -366,8 +381,67 @@ def download(box: str, uid: str, revision: int, u=Depends(user)):
             msg.add_attachment(
                 data, maintype="application", subtype="octet-stream", filename=item["name"]
             )
+    return msg
+
+
+@router.get("/{box}/{uid}/draft.eml")
+def download(box: str, uid: str, revision: int, u=Depends(user)):
+    row = load(box, uid, u.id)
+    if row["revision"] != revision:
+        raise HTTPException(409, "Черновик изменился. Откройте его заново.")
+    msg = render(row)
     return Response(
         msg.as_bytes(),
         media_type="message/rfc822",
         headers={"Content-Disposition": 'attachment; filename="OpenMail.eml"'},
     )
+
+
+class Confirmation(BaseModel, extra="forbid"):
+    revision: int = Field(ge=1, lt=2**63 - 1, strict=True)
+    confirmed: StrictBool
+    smtp: str
+
+
+@router.post("/{box}/{uid}/send")
+def send(box: str, uid: str, b: Confirmation, request: Request, u=Depends(user)):
+    if not b.confirmed:
+        raise HTTPException(400, "Подтвердите отправку.")
+    row = load(box, uid, u.id)
+    if row["revision"] != b.revision or row["delivery"] not in (None, "failed"):
+        raise HTTPException(409, "Проверьте текущую версию в черновиках или исходящих.")
+    with engine.connect() as db:
+        account = db.execute(
+            select(accounts).where(accounts.c.id == box, accounts.c.owner == u.id)
+        ).first()
+    if not account or not (host := server(account)) or host != b.smtp:
+        raise HTTPException(403, "Отправка недоступна для этого ящика.")
+    args = envelope(render(row), "demo@example.org" if host == "demo" else account.login)
+    throttle(request, u.email, "submit")
+    # Commit the claim before opening a socket. Even a crash must not replay DATA.
+    version = b.revision + 1
+    with engine.begin() as db:
+        if not db.execute(
+            letters.update()
+            .where(
+                scope(box, u.id),
+                letters.c.id == uid,
+                letters.c.revision == b.revision,
+                letters.c.delivery.is_(None) | (letters.c.delivery == "failed"),
+            )
+            .values(delivery="sending", revision=version, updated=now())
+        ).rowcount:
+            raise HTTPException(409, "Письмо уже обрабатывается или изменилось.")
+    status = submit(host, account, *args)
+    with engine.begin() as db:
+        db.execute(
+            letters.update()
+            .where(
+                scope(box, u.id),
+                letters.c.id == uid,
+                letters.c.revision == version,
+                letters.c.delivery == "sending",
+            )
+            .values(delivery=status, updated=now())
+        )
+    return {"delivery": status}

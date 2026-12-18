@@ -1,0 +1,170 @@
+import base64
+import smtplib
+import socket
+import socketserver
+import ssl
+import threading
+from email import policy
+from email.parser import BytesParser
+
+import pytest
+
+from backend import delivery
+from backend.db import accounts, engine
+
+
+def test_smtp_tls_loopback(register, monkeypatch, mail_tls):
+    captured = []
+
+    class Sink(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.connection.settimeout(4)
+            self.wfile.write(b"220 smtp.example.org\r\n")
+            assert self.rfile.readline().lower().startswith(b"ehlo ")
+            self.wfile.write(b"250-smtp.example.org\r\n250 AUTH PLAIN\r\n")
+            auth = self.rfile.readline().split()
+            assert auth[:2] == [b"AUTH", b"PLAIN"]
+            assert base64.b64decode(auth[2]) == b"\0me@example.org\0test-only"
+            self.wfile.write(b"235 OK\r\n")
+            for command in [b"mail from:<me@example.org>", b"rcpt to:<friend@example.org>"]:
+                assert self.rfile.readline().strip().lower() == command
+                self.wfile.write(b"250 OK\r\n")
+            assert self.rfile.readline().strip().lower() == b"data"
+            self.wfile.write(b"354 Go\r\n")
+            while line := self.rfile.readline():
+                if line == b".\r\n":
+                    self.wfile.write(b"250 accepted\r\n")
+                    return
+                captured.append(line)
+
+    c = register[0]()
+    monkeypatch.setitem(delivery.SERVERS, "imap.example.org", "smtp.example.org")
+    box = c.post(
+        "/api/accounts",
+        json=dict(host="imap.example.org", login="me@example.org", password="test-only"),
+    ).json()
+    base = "/api/letters/" + box
+    uid = c.post(
+        base + "/new", json=dict(revision=0, content=dict(bcc="friend@example.org", html="Тест"))
+    ).json()["id"]
+    with socketserver.TCPServer(("127.0.0.1", 0), Sink) as sink:
+        sink.socket = mail_tls.wrap_socket(sink.socket, server_side=True)
+        connect = socket.create_connection
+
+        def local(addr, timeout, source_address=None):
+            assert addr == ("smtp.example.org", 465)
+            return connect(sink.server_address, timeout)
+
+        monkeypatch.setattr(socket, "create_connection", local)
+        sink.timeout = 5
+        worker = threading.Thread(target=sink.handle_request, daemon=True)
+        worker.start()
+        result = c.post(
+            f"{base}/{uid}/send", json=dict(confirmed=True, revision=1, smtp="smtp.example.org")
+        )
+        worker.join(timeout=6)
+    assert result.json() == {"delivery": "accepted"}
+    assert b"friend@example.org" not in b"".join(captured)
+    msg = BytesParser(policy=policy.default).parsebytes(b"".join(captured))
+    assert msg.get_body(("plain",)).get_content().strip() == "Тест"
+
+
+@pytest.fixture
+def submission(register, monkeypatch):
+    create, _ = register
+    c, other = create(), create("second@example.org")
+    monkeypatch.setenv("IMAP_HOSTS", "imap.yandex.ru")
+    box = c.post(
+        "/api/accounts",
+        json=dict(host="imap.yandex.ru", login="me@example.org", password="test-only"),
+    ).json()
+    base = "/api/letters/" + box
+    draft = dict(
+        revision=0,
+        content=dict(
+            to="one@example.org",
+            cc="two@example.org",
+            bcc="private@example.org",
+            subject="Привет",
+            html="<b>Текст</b>",
+        ),
+        files=[dict(name="plan.txt", data="YWJj")],
+    )
+    uid = c.post(base + "/new", json=draft).json()["id"]
+    path = base + "/" + uid
+    calls = []
+
+    class Fake:
+        reject = False
+        disconnect = False
+
+        def __init__(self, host, port, **kw):
+            assert (host, port) == ("smtp.yandex.ru", 465)
+            assert kw["context"].check_hostname and kw["context"].verify_mode == ssl.CERT_REQUIRED
+            calls.append("connect")
+
+        def login(self, login, password):
+            assert (login, password) == ("me@example.org", "test-only")
+
+        def mail(self, sender):
+            assert sender == "me@example.org"
+            return 250, b""
+
+        def rcpt(self, address):
+            calls.append(address)
+            return (550 if self.reject and address == "two@example.org" else 250), b""
+
+        def data(self, data):
+            calls.append(data)
+            assert c.get(path).json()["delivery"] == "sending"
+            if self.disconnect:
+                raise smtplib.SMTPServerDisconnected()
+            return 250, b""
+
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr(delivery.smtplib, "SMTP_SSL", Fake)
+    return c, other, path, dict(revision=1, confirmed=True, smtp="smtp.yandex.ru"), Fake, calls
+
+
+def test_confirmation_scope_and_envelope(submission):
+    c, other, path, body, _, calls = submission
+    send = path + "/send"
+    assert other.post(send, json=body).status_code == 404
+    assert c.post(send, json=body | dict(confirmed=False)).status_code == 400
+    assert c.post(send, json=body | dict(confirmed="true")).status_code == 422
+    assert c.post(send, json=body | dict(revision=2)).status_code == 409
+    assert c.post(send, json=body | dict(smtp="smtp.example.org")).status_code == 403
+    assert not calls
+    assert c.post(send, json=body).json() == {"delivery": "accepted"}
+    assert calls[:4] == ["connect", "one@example.org", "two@example.org", "private@example.org"]
+    msg = BytesParser(policy=policy.default).parsebytes(calls[4])
+    assert msg["From"] == "me@example.org" and msg["Date"] and msg["Message-ID"]
+    assert "Bcc" not in msg and "X-Unsent" not in msg and b"private@example.org" not in calls[4]
+    assert next(msg.iter_attachments()).get_payload(decode=True) == b"abc"
+    assert c.post(send, json=body).status_code == 409
+    assert c.post(send, json=body | dict(revision=2)).status_code == 409
+    assert c.post(path, json=dict(revision=2, content=dict(html="changed"))).status_code == 409
+    assert calls.count("connect") == 1
+
+
+def test_partial_rejection_retry_and_uncertain_data(submission):
+    c, _, path, body, fake, calls = submission
+    fake.reject = True
+    assert c.post(path + "/send", json=body).json() == {"delivery": "failed"}
+    assert not any(isinstance(v, bytes) for v in calls)
+    assert c.post(path + "/send", json=body).status_code == 409
+    fake.reject = False
+    fake.disconnect = True
+    assert c.post(path + "/send", json=body | dict(revision=2)).json() == {"delivery": "unknown"}
+    assert c.post(path + "/send", json=body | dict(revision=3)).status_code == 409
+    assert calls.count("connect") == 2
+
+
+def test_oauth_not_submitted(submission):
+    c, _, path, body, _, calls = submission
+    with engine.begin() as db:
+        db.execute(accounts.update().values(oauth="google"))
+    assert c.post(path + "/send", json=body).status_code == 403
+    assert not calls
