@@ -1,8 +1,92 @@
 import base64
+import hashlib
+from contextlib import nullcontext
 from email import policy
+from email.message import EmailMessage
 from email.parser import BytesParser
 
 from backend.attachments import DEMO_SCAN
+
+
+def test_prepare_verified_reply_and_forward(register, monkeypatch):
+    from backend import compose
+    from backend.db import accounts, engine, messages
+
+    create, _ = register
+    c, other = create(), create("other@example.org")
+    box = c.post("/api/accounts", json=dict(demo=True)).json()
+    source = c.get("/api/mail/" + box).json()[0]
+    path = f"/api/letters/{box}/prepare/{source['id']}?mode="
+    msg = EmailMessage()
+    msg["From"] = "sender@example.org"
+    msg["Message-ID"] = "<parent@example.org>"
+    msg["References"] = "<root@example.org>"
+    msg["Reply-To"] = "team@example.org"
+    msg["To"] = '"Last, First" <one@example.org>, me@example.org'
+    msg["Cc"] = "TEAM@example.org, ONE@example.org, two@example.org"
+    msg["Bcc"] = "hidden@example.org"
+    msg.set_content("Plain")
+    msg.add_alternative(
+        '<b onclick="bad()">Plan</b><img src="https://example.org/track"><script>bad()</script>',
+        subtype="html",
+    )
+    msg.add_attachment(b"abc", maintype="application", subtype="octet-stream", filename="plan.csv")
+    raw = msg.as_bytes()
+    with engine.begin() as db:
+        db.execute(
+            accounts.update()
+            .where(accounts.c.id == box)
+            .values(host="imap.example.org", login="ME@example.org")
+        )
+        db.execute(
+            messages.update()
+            .where(messages.c.id == source["id"])
+            .values(
+                files=["plan.csv"], subject="Re: Plan", mime_sha256=hashlib.sha256(raw).hexdigest()
+            )
+        )
+
+    class Fake:
+        def inbox(self, folder):
+            assert folder == "INBOX"
+            return nullcontext((None, "1"))
+
+        def fetch(self, client, uid):
+            assert uid == 1
+            return raw
+
+    monkeypatch.setattr(compose, "mailbox", lambda row: Fake())
+    assert other.post(path + "forward").status_code == 404
+    assert c.post(path.replace(box, "wrong") + "all").status_code == 404
+    reply = c.post(path + "reply").json()
+    assert reply["content"]["to"] == "team@example.org"
+    assert not reply["content"]["cc"] and not reply["files"]
+    base = "/api/letters/" + box
+    reply_id = c.post(base + "/new", json=reply).json()["id"]
+    eml = BytesParser(policy=policy.default).parsebytes(
+        c.get(f"{base}/{reply_id}/draft.eml?revision=1").content
+    )
+    assert eml["In-Reply-To"] == "<parent@example.org>"
+    assert eml["References"] == "<root@example.org> <parent@example.org>"
+    everyone = c.post(path + "all").json()["content"]
+    assert everyone["subject"] == "Re: Plan"
+    assert everyone["cc"] == "one@example.org, two@example.org"
+    assert not everyone["bcc"] and "hidden@example.org" not in str(everyone)
+    assert "<b>Plan</b>" in everyone["html"]
+    assert "bad" not in everyone["html"] and "track" not in everyone["html"]
+    forward = c.post(path + "forward").json()
+    assert not any(forward["content"][k] for k in ("to", "cc", "bcc"))
+    assert forward["content"]["subject"] == "Fwd: Re: Plan"
+    assert not forward["content"]["references"]
+    uid = c.post(base + "/new", json=forward).json()["id"]
+    result = BytesParser(policy=policy.default).parsebytes(
+        c.get(f"{base}/{uid}/draft.eml?revision=1").content
+    )
+    assert next(result.iter_attachments()).get_payload(decode=True) == b"abc"
+    raw += b"changed"
+    assert c.post(path + "forward").status_code == 409
+    fallback = c.post(path + "forward&text_only=true").json()
+    assert not fallback["files"] and source["body"] in fallback["content"]["html"]
 
 
 def test_standalone_draft_scope_version_export_and_delete(register):

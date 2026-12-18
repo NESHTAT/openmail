@@ -113,3 +113,22 @@ dialog.composer {
 .composer input[hidden] {
   display: none;
 }
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+.reply-actions button {
+  gap: 5px;
+}
+.reply-actions svg {
+  width: 16px;
+  height: 16px;
+}
+.letter-body blockquote {
+  margin: 14px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--soft);
+}

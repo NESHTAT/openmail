@@ -25,6 +25,30 @@ test("Новое письмо: форматирование, вложение, �
     const click = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
     await page.goto(origin + "/app");
+    await click("Ответить всем");
+    const reply = page.getByRole("dialog", { name: "Ответить всем" });
+    await expect(reply.getByLabel("Кому")).toHaveValue("anna@example.org");
+    await expect(reply.getByLabel("Тема")).toHaveValue(/^Re: Макеты/);
+    await expect(reply.locator("blockquote")).toContainText("первый экран");
+    await expect(reply.locator(".letter-file")).toHaveCount(0);
+    await click("Сохранить и закрыть");
+    await click("Переслать");
+    const forward = page.getByRole("dialog", { name: "Переслать" });
+    await expect(forward.getByLabel("Кому")).toHaveValue("");
+    await expect(forward.locator(".letter-file")).toHaveCount(2);
+    await click("Убрать Скан заказа.jpg");
+    await click("Сохранить и закрыть");
+    await click("Черновики");
+    await page
+      .locator(".letters")
+      .getByText(/^Fwd: Макеты/)
+      .click();
+    await expect(page.locator(".letter-file")).toHaveCount(1);
+    await expect(page.locator(".letter-file")).toContainText(
+      "План экранов.csv",
+    );
+    await click("Сохранить и закрыть");
+    await click("Входящие");
     await click("Написать");
     const dialog = page.getByRole("dialog", { name: "Новое письмо" });
     await dialog.getByLabel("Кому").fill("anna@example.org");
@@ -63,9 +87,12 @@ test("Новое письмо: форматирование, вложение, �
     const download = page.waitForEvent("download");
     await click("Скачать EML");
     expect((await download).suggestedFilename()).toBe("OpenMail.eml");
-    const [row] = await (
+    const rows = await (
       await page.request.get(origin + "/api/letters/" + box)
     ).json();
+    const row = rows.find(
+      (item: { subject: string }) => item.subject === "План обсуждения",
+    );
     expect(
       (
         await post(`letters/${box}/${row.id}`, {

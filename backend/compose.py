@@ -1,26 +1,36 @@
 """Unsent letters. No SMTP connection or remote images."""
 
 import base64
+import hashlib
 import re
 import secrets
+from email import policy
 from email.message import EmailMessage
+from email.parser import BytesParser
 from email.policy import SMTP
+from html import escape
+from pathlib import Path
 from typing import Annotated, Literal
 
 from bs4 import BeautifulSoup, NavigableString
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
-from .auth import now, user
-from .db import accounts, engine, letters
+from .attachments import DEMO_DATA, DEMO_NAME, DEMO_SCAN, owned
+from .auth import now, throttle, user
+from .db import accounts, engine, letters, messages
+from .mail_oauth import mailbox
 
 router = APIRouter(prefix="/api/letters")
 Header = Annotated[str, Field(max_length=500, pattern=r"^[^\x00-\x1f]*$")]
+MESSAGE_ID = r"^<[a-zA-Z0-9._%+=~-]+@[a-zA-Z0-9.-]+>$"
+MessageID = Annotated[str, Field(max_length=500, pattern=MESSAGE_ID)]
 
 
 class Content(BaseModel, extra="forbid"):
+    references: list[MessageID] = Field(default_factory=list, max_length=20)
     to: Header = ""
     cc: Header = ""
     bcc: Header = ""
@@ -79,6 +89,155 @@ def scope(box, owner):
     return (letters.c.account == box) & letters.c.account.in_(
         select(accounts.c.id).where(accounts.c.owner == owner)
     )
+
+
+def reply_addresses(msg, login, sent, all_recipients):
+    seen = {login.strip().casefold()}
+
+    def collect(*headers):
+        result = []
+        for key in headers:
+            for field in msg.get_all(key, []):
+                if field.defects:
+                    raise ValueError()
+                for item in field.addresses:
+                    address = validate_email(
+                        item.addr_spec, check_deliverability=False, allow_smtputf8=False
+                    ).ascii_email
+                    if address.casefold() not in seen:
+                        result.append(address)
+                        seen.add(address.casefold())
+        return ", ".join(result)
+
+    to = collect("To" if sent else "Reply-To" if "Reply-To" in msg else "From")
+    cc = collect("To", "Cc") if all_recipients else ""
+    return (to, cc) if to else (cc, "")
+
+
+def original(row, digest):
+    if not digest:
+        raise ValueError()
+    imap = mailbox(row)
+    with imap.inbox(row.folder) as (client, epoch):
+        if epoch != row.epoch:
+            raise ValueError()
+        raw = imap.fetch(client, row.uid)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError()
+    return BytesParser(policy=policy.default).parsebytes(raw)
+
+
+def forwarded_files(msg, names):
+    if msg is None:
+        demo = {
+            DEMO_NAME: DEMO_DATA,
+            DEMO_SCAN: Path(__file__).with_name("demo-scan.jpg").read_bytes(),
+        }
+        return [(name, demo[name]) for name in names]
+    parts = [p for p in msg.walk() if p.get_filename() or p.is_attachment()]
+    if [p.get_filename() for p in parts] != names:
+        raise ValueError()
+    files = []
+    for part in parts:
+        data = part.get_payload(decode=True)
+        if data is None or part.defects:
+            raise ValueError()
+        files.append((part.get_filename(), data))
+    return files
+
+
+def quote_text(text):
+    return escape(text).replace("\n", "<br>")
+
+
+def quote_body(msg, body):
+    part = msg.get_body(preferencelist=("html", "plain")) if msg else None
+    if part is None:
+        return quote_text(body)
+    if part.get_content_type() == "text/plain":
+        return quote_text(part.get_content())
+    soup = BeautifulSoup(part.get_content(), "html.parser")
+    for tag in soup.select("head, style, script, template, [hidden], img, svg, iframe, object"):
+        tag.decompose()
+    return str(clean(str(soup.body or soup))) if soup.get_text(strip=True) else quote_text(body)
+
+
+def reply_chain(msg):
+    parent = str(msg.get("Message-ID", "")).strip()
+    if len(parent) > 500 or not re.fullmatch(MESSAGE_ID, parent):
+        return []
+    previous = str(msg.get("References") or msg.get("In-Reply-To") or "")
+    ids = [
+        s for s in previous.split() if len(s) <= 500 and re.fullmatch(MESSAGE_ID, s) and s != parent
+    ]
+    return [*ids[:1], *ids[1:][-18:], parent]
+
+
+@router.post("/{box}/prepare/{message}")
+def prepare(
+    box: str,
+    message: str,
+    mode: Literal["reply", "all", "forward"],
+    request: Request,
+    text_only: bool = False,
+    u=Depends(user),
+):
+    with engine.connect() as db:
+        row = owned(db, u.id, message)
+        if row.id != box:
+            raise HTTPException(404)
+        source = db.execute(
+            select(messages).where(messages.c.id == message, messages.c.account == box)
+        ).first()
+        if not source:
+            raise HTTPException(404)
+    forward = mode == "forward"
+    prefix = "Fwd" if forward else "Re"
+    subject = re.sub(r"[\x00-\x1f]", " ", source.subject or "")
+    if not re.match(rf"^{prefix}\s*:", subject, re.I):
+        subject = f"{prefix}: {subject}"[:500]
+    if row.host and not text_only:
+        throttle(request, u.email, "prepare")
+    try:
+        msg = original(row, source.mime_sha256) if row.host and not text_only else None
+        to = cc = ""
+        files = []
+        if not text_only:
+            if forward:
+                files = forwarded_files(msg, row.files)
+            elif msg is not None:
+                to, cc = reply_addresses(msg, row.login, row.folder == "SENT", mode == "all")
+            else:
+                to = {
+                    "Анна Мирова": "anna@example.org",
+                    "Илья Левин": "ilya@example.org",
+                    "Нина Белова": "nina@example.org",
+                }.get(source.recipients if row.folder == "SENT" else source.sender, "")
+        heading = f"От: {source.sender}"
+        if forward:
+            heading += f"\nКому: {source.recipients}\nТема: {source.subject}"
+        body = quote_body(msg, source.body or "")
+        intro = f"<p><br></p><blockquote><p>{quote_text(heading)}</p>"
+        if text_only and len(intro) + len(body) > 38000:
+            body = quote_text((source.body or "")[:4500]) + "<p>… [цитата сокращена]</p>"
+        return Draft(
+            revision=0,
+            content=Content(
+                to=to,
+                cc=cc,
+                subject=subject,
+                html=f"{intro}{body}</blockquote>",
+                references=reply_chain(msg) if msg is not None and not forward else [],
+            ),
+            files=[
+                Attachment(name=name, data=base64.b64encode(data).decode()) for name, data in files
+            ],
+        )
+    except Exception:
+        raise HTTPException(
+            409,
+            "Не удалось перенести оригинал целиком. Проверьте доступ к почте и ограничения редактора.",
+        ) from None
 
 
 @router.get("/{box}")
@@ -161,6 +320,9 @@ def download(box: str, uid: str, revision: int, u=Depends(user)):
     msg = EmailMessage(policy=SMTP)
     msg["X-Unsent"] = "1"
     msg["Subject"] = body["subject"]
+    if refs := body.get("references"):
+        msg["In-Reply-To"] = refs[-1]
+        msg["References"] = " ".join(refs)
     for key in ["To", "Cc", "Bcc"]:
         addresses = []
         for address in re.split("[,;]", body[key.lower()]):
