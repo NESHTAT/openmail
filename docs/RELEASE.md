@@ -1,22 +1,22 @@
-**Ответы и пересылка.** В открытом письме выберите «Ответить», «Ответить всем» или «Переслать». OpenMail подготовит редактируемую цитату. При пересылке можно выбрать, какие вложения оставить. Черновик сохраняется в исходном ящике. Для отправки экспортируйте EML и откройте его в другом клиенте.
+**Отправка с подтверждением.** Для Яндекса, Mail.ru и Gmail с паролем приложения доступна отправка по SMTP через TLS. Перед подтверждением проверьте адресатов, копии, тему и файлы. В «Исходящих» можно проверить статус и повторить попытку после явного отказа. Если результат неизвестен, повтор заблокирован.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Ответы и пересылка](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.12/docs/GUIDE.md#ответы-и-пересылка)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Отправка и исходящие](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.13/docs/GUIDE.md#отправка-и-исходящие)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.12/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.12/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.12/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.13/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.13/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.13/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
 - Откройте в демоящике письмо про макеты «Орбиты».
-- Нажмите «Переслать», удалите скан и оставьте таблицу.
-- Сохраните письмо, откройте его из «Черновиков» и скачайте EML.
+- Нажмите «Ответить», введите текст и выберите «Проверить отправку».
+- Нажмите «Проверить без отправки» и откройте «Исходящие». Демо не подключается к SMTP.
 
 ### Перед установкой
 
@@ -24,6 +24,6 @@
 
 **Обновление с предыдущей альфа-версии.** Остановите приложение и сохраните копию каталога данных целиком вместе с ключом. Миграции выполняются при запуске.
 
-**Ограничения.** Проверены демоданные и тестовый IMAP. Подключение реальных провайдеров требует дополнительной проверки. Клиент не отправляет письма. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple. Сборка для платформы не заменяет проверку запуска на ней.
+**Ограничения.** Проверены демоданные и тестовые SMTP и IMAP. Реальные провайдеры и доставка писем во внешние ящики не проверены. Для OAuth и остальных серверов используйте экспорт EML. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.12) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.12/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.13) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.13/docs/QUALIFICATION.md)

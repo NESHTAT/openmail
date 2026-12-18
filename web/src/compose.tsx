@@ -20,7 +20,20 @@ import { Templates } from "./templates";
 import type { Message } from "./main";
 import "./compose.css";
 
-type Summary = { id: string; subject: string; updated: number };
+export const deliveryLabels = {
+  sending: "Отправка начата · результат пока неизвестен",
+  failed: "Не отправлено · можно повторить",
+  unknown: "Статус неизвестен · проверьте у провайдера",
+  accepted: "Принято почтовым сервером",
+  demo: "Демо · без отправки",
+};
+type Delivery = keyof typeof deliveryLabels;
+type Summary = {
+  id: string;
+  subject: string;
+  updated: number;
+  delivery: Delivery | null;
+};
 type FileItem = { name: string; image: string; data: string };
 type Content = {
   references?: string[];
@@ -31,6 +44,7 @@ type Content = {
   html: string;
 };
 type Draft = {
+  delivery?: Delivery | null;
   id: string;
   revision: number;
   content: Content;
@@ -43,6 +57,7 @@ const titles = {
   forward: "Переслать",
 };
 type Props = {
+  smtp?: string | null;
   source?: Source;
   account: string;
   login: string;
@@ -106,7 +121,13 @@ export function Composer(props: Props) {
     <dialog
       ref={dialog}
       className="composer"
-      aria-label={source ? titles[source.mode] : "Новое письмо"}
+      aria-label={
+        initial?.delivery
+          ? "Исходящие"
+          : source
+            ? titles[source.mode]
+            : "Новое письмо"
+      }
       onCancel={(e) => {
         e.preventDefault();
         dialog.current
@@ -115,7 +136,14 @@ export function Composer(props: Props) {
       }}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      {initial ? (
+      {initial?.delivery && initial.delivery !== "failed" ? (
+        <Receipt
+          draft={initial}
+          status={initial.delivery}
+          account={props.account}
+          close={props.close}
+        />
+      ) : initial ? (
         <Editor {...props} initial={initial} textOnly={textOnly} />
       ) : (
         <>
@@ -140,6 +168,88 @@ export function Composer(props: Props) {
   );
 }
 
+function Details({ draft }: { draft: Draft }) {
+  const { content, files } = draft;
+  return (
+    <div className="delivery-details">
+      {content.to && (
+        <p>
+          Кому: <bdi>{content.to}</bdi>
+        </p>
+      )}
+      {content.cc && (
+        <p>
+          Копия: <bdi>{content.cc}</bdi>
+        </p>
+      )}
+      {content.bcc && (
+        <p>
+          Скрытая копия: <bdi>{content.bcc}</bdi>
+        </p>
+      )}
+      <p>
+        Тема: <bdi>{content.subject || "Без темы"}</bdi>
+      </p>
+      <p>
+        Вложения: {files.length ? files.map((f) => f.name).join(", ") : "нет"}
+      </p>
+    </div>
+  );
+}
+
+function Receipt({
+  draft,
+  status,
+  account,
+  close,
+}: {
+  draft: Draft;
+  status: Delivery;
+  account: string;
+  close: () => void;
+}) {
+  const [error, warn] = useState("");
+  async function remove() {
+    if (!confirm("Удалить локальную копию? Это не отменит отправку.")) return;
+    try {
+      await api(
+        `${path(account)}/${draft.id}/delete?revision=${draft.revision}`,
+        null,
+      );
+      void client.invalidateQueries({ queryKey: ["letters", account] });
+      close();
+    } catch (e) {
+      warn(failure(e));
+    }
+  }
+  return (
+    <>
+      <header>
+        <h2>Исходящие</h2>
+        <button className="close-letter" onClick={close}>
+          Закрыть
+        </button>
+      </header>
+      <strong role="status">{deliveryLabels[status]}</strong>
+      {(status === "sending" || status === "unknown") && (
+        <p>
+          Не отправляйте письмо повторно, пока не проверите результат.
+          Автоматического повтора нет.
+        </p>
+      )}
+      <Details draft={draft} />
+      <div
+        className="letter-body"
+        dangerouslySetInnerHTML={{ __html: clean(draft.content.html) }}
+      />
+      {status !== "sending" && (
+        <button onClick={remove}>Удалить локальную копию</button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
 function readFile(file: File, image: boolean): Promise<FileItem> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -159,6 +269,7 @@ const failure = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сохранения.";
 
 function Editor({
+  smtp,
   source,
   textOnly,
   account,
@@ -168,6 +279,10 @@ function Editor({
   close,
 }: Props & { initial: Draft; textOnly: boolean }) {
   const editor = useRef<HTMLDivElement>(null);
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const [receipt, setReceipt] = useState<Draft>();
+  const [checking, check] = useState<Draft>();
+  const demo = smtp === "demo";
   const linkDialog = useRef<HTMLDialogElement>(null);
   const linkRange = useRef<Range | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -309,7 +424,7 @@ function Editor({
       lock(false);
     }
   }
-  async function finish(action: "close" | "download" | "delete") {
+  async function finish(action: "close" | "download" | "delete" | "review") {
     if (busy) return;
     lock(true);
     try {
@@ -330,6 +445,11 @@ function Editor({
         return;
       }
       const { id, revision } = saved.current;
+      if (action === "review") {
+        check(saved.current);
+        confirmation.current!.showModal();
+        return;
+      }
       const response = await fetch(
         `/api/${base}${id}/draft.eml?revision=${revision}`,
       );
@@ -348,6 +468,43 @@ function Editor({
       lock(false);
     }
   }
+  async function send() {
+    if (!checking || busy || checking !== current.current) return;
+    confirmation.current!.close();
+    lock(true);
+    tell(demo ? "Демонстрация…" : "Передаю письмо…");
+    try {
+      const { delivery } = await api(`${base}${checking.id}/send`, {
+        revision: checking.revision,
+        confirmed: true,
+        smtp,
+      });
+      const result = { ...checking, revision: checking.revision + 1, delivery };
+      current.current = saved.current = result;
+      if (delivery === "failed") {
+        tell("Не отправлено");
+        warn(
+          "Сервер не принял письмо. Проверьте адреса и доступ к SMTP. Письмо в «Исходящих».",
+        );
+      } else setReceipt(result);
+    } catch (e) {
+      tell("Проверьте исходящие");
+      warn(failure(e) + " Проверьте статус в «Исходящих» перед повтором.");
+    } finally {
+      check(undefined);
+      lock(false);
+      void refresh();
+    }
+  }
+  if (receipt?.delivery)
+    return (
+      <Receipt
+        draft={receipt}
+        status={receipt.delivery}
+        account={account}
+        close={close}
+      />
+    );
   const contacts = new Map<string, string>();
   for (const message of mail) {
     for (const [key, name] of Object.entries(message.contacts ?? {})) {
@@ -387,6 +544,9 @@ function Editor({
       </header>
       <fieldset disabled={busy}>
         <small>Ящик: {login}</small>
+        {initial.delivery === "failed" && (
+          <strong>{deliveryLabels.failed}</strong>
+        )}
         {source && (
           <small>
             {textOnly
@@ -634,8 +794,23 @@ function Editor({
           </small>
         )}
         <div className="letter-buttons">
+          {smtp && (
+            <button
+              className="primary"
+              disabled={
+                !content.to.trim() && !content.cc.trim() && !content.bcc.trim()
+              }
+              onClick={() => finish("review")}
+            >
+              {demo
+                ? "Проверить отправку"
+                : saved.current.delivery === "failed"
+                  ? "Повторить отправку"
+                  : "Отправить"}
+            </button>
+          )}
           <button
-            className="primary"
+            className={smtp ? undefined : "primary"}
             disabled={
               !initial.revision &&
               !content.html &&
@@ -656,9 +831,35 @@ function Editor({
           </button>
         </div>
         <small>
-          Для отправки откройте файл в почтовом клиенте и выберите отправителя.
+          {demo
+            ? "В демоящике письмо никуда не отправляется."
+            : smtp
+              ? `Отправка через ${smtp} после подтверждения.`
+              : "SMTP недоступен. Для отправки откройте файл EML в почтовом клиенте."}
         </small>
       </fieldset>
+      <dialog
+        ref={confirmation}
+        aria-label="Подтверждение отправки"
+        onCancel={(e) => e.stopPropagation()}
+        onClose={() => check(undefined)}
+      >
+        <h2>{demo ? "Демонстрация отправки" : "Отправить письмо?"}</h2>
+        <p>
+          {demo
+            ? "Письмо останется в OpenMail. Получатели его не увидят."
+            : `От: ${login} · ${smtp}`}
+        </p>
+        {checking && <Details draft={checking} />}
+        <div className="letter-buttons">
+          <button autoFocus onClick={() => confirmation.current!.close()}>
+            Отмена
+          </button>
+          <button className="primary" disabled={busy} onClick={send}>
+            {demo ? "Проверить без отправки" : "Подтвердить отправку"}
+          </button>
+        </div>
+      </dialog>
       {error && (
         <div role="alert">
           {error}

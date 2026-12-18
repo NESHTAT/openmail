@@ -23,6 +23,7 @@ from .connector import PROVIDERS, hosts, suggested_host
 from .db import accounts as a
 from .db import documents, engine, events, letters, memory, projects
 from .db import messages as m
+from .delivery import server
 from .followups import annotate
 from .intelligence import categories, converse, infer
 from .mail_oauth import options as oauth_options
@@ -122,7 +123,7 @@ def me(u=Depends(user)):
         )
         return dict(
             email=u.email,
-            accounts=[dict(r) for r in rows.mappings()],
+            accounts=[dict(r, smtp=server(r)) for r in rows.mappings()],
             hosts=hosts(),
             providers=PROVIDERS,
             oauth=oauth_options(),
