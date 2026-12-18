@@ -7,8 +7,10 @@ from sqlalchemy import (
     MetaData,
     Table,
     UniqueConstraint,
+    case,
     create_engine,
     event,
+    func,
 )
 from sqlalchemy import BigInteger as I
 from sqlalchemy import Column as C
@@ -80,6 +82,7 @@ accounts = Table(
     C("smtp_secret", T),
     C("oauth", T),
     C("folders", JSON),
+    C("local_folders", JSON),
     C("move_candidates", JSON),
     C("inbox_cursor", JSON),
     C("rules", JSON),
@@ -122,12 +125,22 @@ messages = Table(
     C("body", T),
     C("files", JSON),
     C("unread", I),
+    C("local_unread", I),
+    C("local_folder", T),
+    C("local_revision", I, nullable=False, server_default="0"),
     C("analysis", JSON),
     C("category", T),
     C("task", T),
     C("draft", T),
     UniqueConstraint("account", "folder", "epoch", "uid"),
 )
+
+# Keep the provider's folder and flags intact for synchronization and MIME retrieval.
+visible_folder = case(
+    (messages.c.local_folder.like("local:%"), "ARCHIVE"),
+    else_=func.coalesce(messages.c.local_folder, messages.c.folder),
+)
+visible_unread = func.coalesce(messages.c.local_unread, messages.c.unread)
 
 letters = Table(
     "letters",

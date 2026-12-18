@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { organize } from "./organize";
 
 test("Exchange: свой сервер, формат адреса и проверка до сохранения", async ({
   page,
@@ -140,6 +141,9 @@ test("Настройки SMTP: отдельный пароль и адрес о�
       "smtp.example.org:465",
     );
     await expect(page.getByLabel("Пароль SMTP")).toHaveValue("");
+    await page.unrouteAll({ behavior: "wait" });
+    await test.step("Локальная папка, массовый перенос и отмена", () =>
+      organize(page, origin));
   } finally {
     await post("security?delete=true", { password });
   }

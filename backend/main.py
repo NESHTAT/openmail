@@ -30,7 +30,7 @@ from .connector import (
     suggested_host,
 )
 from .db import accounts as a
-from .db import documents, engine, events, letters, memory, projects
+from .db import documents, engine, events, letters, memory, projects, visible_folder, visible_unread
 from .db import messages as m
 from .delivery import custom_login, server
 from .ews import Exchange as EWS
@@ -42,6 +42,7 @@ from .memory import entries
 from .memory import router as memory_router
 from .models import active, credential
 from .models import router as models_router
+from .organize import router as organize_router
 from .rules import Rules, apply_rules
 from .search import Filters, parse, search
 from .worker import record
@@ -52,6 +53,7 @@ app.include_router(attachment_router)
 app.include_router(memory_router)
 app.include_router(calendar_router)
 app.include_router(compose_router)
+app.include_router(organize_router)
 app.include_router(models_router)
 app.include_router(oauth_router)
 app.add_middleware(
@@ -116,6 +118,7 @@ def me(u=Depends(user)):
                 a.c.smtp_sender,
                 a.c.smtp_login,
                 a.c.folders,
+                a.c.local_folders,
                 a.c.inbox_cursor["sequence"].as_integer().label("arrival"),
                 select(func.min(memory.c.due))
                 .select_from(memory.join(m))
@@ -129,7 +132,7 @@ def me(u=Depends(user)):
                 .label("next_event"),
                 select(func.count())
                 .select_from(m)
-                .where(m.c.account == a.c.id, m.c.folder == "INBOX", m.c.unread == 1)
+                .where(m.c.account == a.c.id, visible_folder == "INBOX", visible_unread == 1)
                 .scalar_subquery()
                 .label("unread"),
             )
@@ -342,7 +345,7 @@ def update_rules(box: str, b: Rules, preview: bool = False, u=Depends(user)):
             stmt = (
                 select(
                     m.c.id,
-                    m.c.folder,
+                    visible_folder.label("folder"),
                     m.c.category,
                     m.c.analysis,
                     m.c.sender,
@@ -350,7 +353,7 @@ def update_rules(box: str, b: Rules, preview: bool = False, u=Depends(user)):
                     m.c.body,
                     m.c.files,
                 )
-                .where(m.c.account == box, m.c.folder.in_(["INBOX", "ARCHIVE"]))
+                .where(m.c.account == box, visible_folder.in_(["INBOX", "ARCHIVE"]))
                 .order_by(m.c.received.desc(), m.c.id)
             )
             samples = []
@@ -525,7 +528,14 @@ def export(u=Depends(user)):
     with engine.connect() as c:
         boxes = c.execute(
             select(
-                a.c.id, a.c.host, a.c.login, a.c.protocol, a.c.days, a.c.rules, a.c.replies
+                a.c.id,
+                a.c.host,
+                a.c.login,
+                a.c.protocol,
+                a.c.days,
+                a.c.rules,
+                a.c.replies,
+                a.c.local_folders,
             ).where(a.c.owner == u.id)
         ).mappings()
         data = [dict(b) for b in boxes]
@@ -702,7 +712,14 @@ def mail(id: str, u=Depends(user)):
         rows = [
             dict(r)
             for r in c.execute(
-                select(m).where(m.c.account == id).order_by(m.c.received.desc(), m.c.id)
+                select(
+                    *(col for col in m.c if col.name not in ("folder", "unread")),
+                    m.c.folder.label("source_folder"),
+                    visible_folder.label("folder"),
+                    visible_unread.label("unread"),
+                )
+                .where(m.c.account == id)
+                .order_by(m.c.received.desc(), m.c.id)
             ).mappings()
         ]
         apply_rules(rows, box.rules)

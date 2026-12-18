@@ -272,6 +272,8 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
                 m.delete().where(
                     m.c.id == r.id,
                     (m.c.draft.is_(None)) | (m.c.draft == ""),
+                    m.c.local_folder.is_(None),
+                    m.c.local_unread.is_(None),
                     (m.c.task.is_(None)) | (m.c.task == "предложено"),
                     m.c.category.is_(None),
                     ~select(memory.c.id).where(memory.c.message == r.id).exists(),
