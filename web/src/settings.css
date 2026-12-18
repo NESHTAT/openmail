@@ -364,3 +364,11 @@
     border-radius: 14px 14px 0 0;
   }
 }
+.smtp-settings summary {
+  cursor: pointer;
+  padding: 14px 18px;
+  overflow-wrap: anywhere;
+}
+.smtp-settings select {
+  width: 100%;
+}

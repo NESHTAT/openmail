@@ -59,6 +59,11 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  protocol?: string | null;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_sender?: string | null;
+  smtp_login?: string | null;
   smtp?: string | null;
   next_event?: string | null;
   next_due?: string | null;
@@ -78,6 +83,8 @@ export type Me = {
   accounts: Account[];
   hosts: string[];
   custom_imap?: boolean;
+  ews_enabled?: boolean;
+  smtp_enabled?: boolean;
   providers: Record<string, string[]>;
   oauth: Record<string, { host: string; configured: boolean }>;
   categories: string[];
@@ -197,6 +204,7 @@ function Connect({
   const [login, setLogin] = useState("");
   const [manual, setManual] = useState("");
   const [customHost, setCustomHost] = useState("");
+  const [useEws, setEws] = useState(false);
   const [days, setDays] = useState("7");
   const [viaOAuth, setOAuth] = useState<boolean>();
   const [issue, setIssue] = useState("");
@@ -209,14 +217,20 @@ function Connect({
     (host) => domain && me.providers[host].includes(domain),
   );
   const exchange = !suggested && manual === "@exchange";
-  const host = exchange ? customHost.trim().toLowerCase() : suggested || manual;
+  const ews = exchange && useEws;
+  const name = customHost.trim().toLowerCase();
+  const host = exchange
+    ? ews
+      ? name.replace(/^https:\/\/([^/]+)\/ews\/exchange\.asmx\/?$/, "$1")
+      : name
+    : suggested || manual;
   const validHost =
     host.length <= 253 &&
     /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
   const allowed = exchange
     ? validHost &&
       !Object.hasOwn(me.providers, host) &&
-      (me.custom_imap || me.hosts.includes(host))
+      (ews ? me.ews_enabled : me.custom_imap || me.hosts.includes(host))
     : me.hosts.includes(host);
   const service = Object.keys(me.oauth).find(
     (name) => me.oauth[name].host === host,
@@ -275,7 +289,14 @@ function Connect({
             );
             return;
           }
-          if (allowed) add({ ...f, host, exchange, days: Number(f.days) });
+          if (allowed)
+            add({
+              ...f,
+              host,
+              exchange,
+              ...(ews ? { protocol: "ews" } : {}),
+              days: Number(f.days),
+            });
         }}
       >
         <h2>Подключите почту</h2>
@@ -301,7 +322,7 @@ function Connect({
         {suggested ? (
           <small>IMAP · {suggested} · TLS 993</small>
         ) : (
-          (me.hosts.length > 0 || me.custom_imap) && (
+          (me.hosts.length > 0 || me.custom_imap || me.ews_enabled) && (
             <CategoryPicker
               label="Сервер IMAP"
               options={[...me.hosts, "@exchange"]}
@@ -314,6 +335,7 @@ function Connect({
               value={manual}
               onChange={(host) => {
                 setManual(host);
+                setEws(!me.hosts.length && !me.custom_imap && !!me.ews_enabled);
                 setOAuth(undefined);
                 setIssue("");
               }}
@@ -322,6 +344,28 @@ function Connect({
         )}
         {exchange && (
           <>
+            {me.ews_enabled && (
+              <div
+                className="mail-methods"
+                role="group"
+                aria-label="Протокол Exchange"
+              >
+                {[false, true].map((value) => (
+                  <button
+                    type="button"
+                    key={String(value)}
+                    aria-pressed={value === ews}
+                    disabled={busy || authorizing}
+                    onClick={() => {
+                      setEws(value);
+                      setIssue("");
+                    }}
+                  >
+                    {value ? "EWS · HTTPS" : "IMAP · TLS"}
+                  </button>
+                ))}
+              </div>
+            )}
             <label className="exchange-host">
               Сервер Exchange
               <input
@@ -331,8 +375,12 @@ function Connect({
                 spellCheck={false}
                 autoComplete="off"
                 disabled={busy || authorizing}
-                placeholder="mail.company.ru"
-                maxLength={253}
+                placeholder={
+                  ews
+                    ? "https://mail.example.org/EWS/Exchange.asmx"
+                    : "mail.company.ru"
+                }
+                maxLength={ews ? 290 : 253}
                 value={customHost}
                 onChange={(e) => {
                   setCustomHost(e.target.value);
@@ -340,15 +388,25 @@ function Connect({
                 }}
               />
             </label>
-            <small>
-              IMAP · TLS 993 · Только чтение. Введите публичное имя сервера без
-              https:// и /owa. Для Exchange Online выберите
-              outlook.office365.com.
-            </small>
+            {ews ? (
+              <small>
+                EWS · HTTPS 443 · Только чтение. Введите имя сервера или ссылку
+                на /EWS/Exchange.asmx. Нужен вход Basic. NTLM и ActiveSync не
+                поддерживаются.
+              </small>
+            ) : (
+              <small>
+                IMAP · TLS 993 · Только чтение. Введите публичное имя сервера
+                без https:// и /owa. Для Exchange Online выберите
+                outlook.office365.com.
+              </small>
+            )}
             {host && !allowed && (
               <small role="alert">
                 {!validHost
-                  ? "Укажите имя вида mail.company.ru без порта и пути."
+                  ? ews
+                    ? "Укажите имя или HTTPS-адрес /EWS/Exchange.asmx."
+                    : "Укажите имя вида mail.company.ru без порта и пути."
                   : Object.hasOwn(me.providers, host)
                     ? "Выберите этот сервер из списка."
                     : "Администратор должен добавить сервер в IMAP_HOSTS."}
@@ -445,9 +503,9 @@ function Connect({
               <>
                 {exchange ? (
                   <small>
-                    Используйте логин для IMAP (например, CORP\login или адрес
-                    почты) и пароль, выданный для этого сервера. Подключение
-                    будет проверено до сохранения.
+                    Используйте логин для {ews ? "EWS" : "IMAP"} (например,
+                    CORP\login или адрес почты) и пароль, выданный для этого
+                    сервера. Подключение будет проверено до сохранения.
                   </small>
                 ) : (
                   <small>
@@ -468,7 +526,7 @@ function Connect({
                   </small>
                 )}
                 <input
-                  key={exchange ? `${host}:${login}` : host}
+                  key={exchange ? `${ews}:${host}:${login}` : host}
                   type="password"
                   name="password"
                   autoComplete="new-password"
@@ -510,7 +568,8 @@ function Connect({
               )}
             </button>
           </>
-        ) : suggested || (!me.hosts.length && !me.custom_imap) ? (
+        ) : suggested ||
+          (!me.hosts.length && !me.custom_imap && !me.ews_enabled) ? (
           <p>
             Сервер {suggested} не разрешён. Добавьте его в список{" "}
             <code>IMAP_HOSTS</code> и перезапустите OpenMail.
@@ -1380,7 +1439,11 @@ function Workspace({
             smtp={(response?.box ?? a).smtp}
             source={response?.source}
             account={response?.box.id ?? a.id}
-            login={(response?.box ?? a).login || "Демоящик"}
+            login={
+              (response?.box ?? a).smtp_sender ||
+              (response?.box ?? a).login ||
+              "Демоящик"
+            }
             id={writing || "new"}
             mail={response?.mail ?? list}
             close={() => {
@@ -1426,40 +1489,45 @@ function Workspace({
                 />
               </div>
             </div>
-            {folder && (a.host || !enabled) && (
-              <div className="folder-status">
-                <small>
-                  {!enabled
-                    ? a.host
-                      ? folderStatus === "off"
-                        ? "Синхронизация выключена. Сохранённые письма остаются здесь."
-                        : `Загрузить письма за ${a.days} дн. и обновлять папку?`
-                      : "Добавьте пример письма в эту папку."
-                    : folderStatus === "missing"
-                      ? "Сервер не обозначил эту папку. Сохранённые письма не обновлены."
-                      : folderStatus === "error"
-                        ? "Не удалось обновить папку."
-                        : folderStatus === "pending"
-                          ? syncing(a)
-                            ? "Папка в очереди"
-                            : "Обновление приостановлено"
-                          : "Синхронизация включена"}
-                </small>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(() =>
-                      api("folders/" + a.id, { folder, enabled: !enabled }),
-                    )
-                  }
-                >
-                  {enabled
-                    ? "Отключить"
-                    : a.host
-                      ? "Включить"
-                      : "Показать пример"}
-                </button>
-              </div>
+            {folder === "ARCHIVE" && a.protocol === "ews" ? (
+              <p>Архив Exchange через EWS пока недоступен.</p>
+            ) : (
+              folder &&
+              (a.host || !enabled) && (
+                <div className="folder-status">
+                  <small>
+                    {!enabled
+                      ? a.host
+                        ? folderStatus === "off"
+                          ? "Синхронизация выключена. Сохранённые письма остаются здесь."
+                          : `Загрузить письма за ${a.days} дн. и обновлять папку?`
+                        : "Добавьте пример письма в эту папку."
+                      : folderStatus === "missing"
+                        ? "Сервер не обозначил эту папку. Сохранённые письма не обновлены."
+                        : folderStatus === "error"
+                          ? "Не удалось обновить папку."
+                          : folderStatus === "pending"
+                            ? syncing(a)
+                              ? "Папка в очереди"
+                              : "Обновление приостановлено"
+                            : "Синхронизация включена"}
+                  </small>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(() =>
+                        api("folders/" + a.id, { folder, enabled: !enabled }),
+                      )
+                    }
+                  >
+                    {enabled
+                      ? "Отключить"
+                      : a.host
+                        ? "Включить"
+                        : "Показать пример"}
+                  </button>
+                </div>
+              )
             )}
             {unified && (
               <small className="feed-status">
@@ -1620,7 +1688,9 @@ function Workspace({
                   >
                     Войти заново
                   </button>
-                ) : a.state === "Обновите пароль IMAP" ? (
+                ) : ["Обновите пароль IMAP", "Обновите пароль EWS"].includes(
+                    a.state,
+                  ) ? (
                   <form
                     className="row"
                     onSubmit={(e) => {

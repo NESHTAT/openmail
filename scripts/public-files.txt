@@ -22,6 +22,7 @@ backend/auth.py
 backend/calendar.py
 backend/compose.py
 backend/delivery.py
+backend/ews.py
 backend/connector.py
 backend/db.py
 backend/demo-scan.jpg
@@ -68,6 +69,7 @@ migrations/script.py.mako
 migrations/versions/172cf1cb554c_documents.py
 migrations/versions/017ac20ac126_letters.py
 migrations/versions/83db1e521bac_delivery.py
+migrations/versions/04c09f629aed_ews_smtp.py
 migrations/versions/2fd64199c770_mail_oauth.py
 migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py
@@ -119,6 +121,7 @@ tests/corpus.json
 tests/test_calendar.py
 tests/test_compose.py
 tests/test_delivery.py
+tests/test_ews.py
 tests/test_chat.py
 tests/test_contacts.py
 tests/test_documents.py

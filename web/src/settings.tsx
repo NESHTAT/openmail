@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -28,6 +28,125 @@ const sections = [
   ["Ассистент", Sparkles],
   ["Данные", Database],
 ] as const;
+
+function SmtpSettings({ box }: { box: Me["accounts"][number] }) {
+  const [busy, lock] = useState(false);
+  const [error, warn] = useState("");
+  const [status, tell] = useState("");
+  async function save(form: HTMLFormElement, reset = false) {
+    if (busy) return;
+    const data = Object.fromEntries(new FormData(form));
+    lock(true);
+    warn("");
+    tell("Проверяю…");
+    try {
+      await api(
+        "smtp/" + box.id,
+        reset ? null : { ...data, port: Number(data.port) },
+      );
+      form.reset();
+      await client.invalidateQueries({ queryKey: ["me"] });
+      tell(reset ? "Настройки сброшены" : "SMTP проверен и сохранён.");
+    } catch (e) {
+      tell("");
+      warn(e instanceof Error ? e.message : "Не удалось сохранить SMTP.");
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <details className="smtp-settings">
+      <summary>
+        Свой SMTP{box.smtp_host ? ` · ${box.smtp_host}:${box.smtp_port}` : ""}
+      </summary>
+      <form
+        key={JSON.stringify([
+          box.smtp_host,
+          box.smtp_port,
+          box.smtp_login,
+          box.smtp_sender,
+        ])}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(e.currentTarget);
+        }}
+      >
+        <p>
+          Проверим вход на сервер без отправки письма. Укажите отдельные данные
+          SMTP для {box.login}.
+        </p>
+        <label>
+          Сервер SMTP
+          <input
+            name="host"
+            required
+            maxLength={253}
+            placeholder="smtp.example.org"
+            defaultValue={box.smtp_host ?? ""}
+            autoComplete="off"
+          />
+        </label>
+        <label>
+          Защита соединения
+          <select name="port" defaultValue={box.smtp_port ?? 587}>
+            <option value={587}>STARTTLS · 587</option>
+            <option value={465}>TLS · 465</option>
+          </select>
+        </label>
+        <label>
+          Адрес отправителя
+          <input
+            name="sender"
+            type="email"
+            required
+            defaultValue={
+              box.smtp_sender ?? (box.login.includes("@") ? box.login : "")
+            }
+          />
+        </label>
+        <label>
+          Логин SMTP
+          <input
+            name="login"
+            required
+            autoComplete="off"
+            defaultValue={box.smtp_login ?? box.login}
+          />
+        </label>
+        <label>
+          Пароль SMTP
+          <input
+            name="password"
+            type="password"
+            required
+            autoComplete="new-password"
+          />
+        </label>
+        <button className="primary" disabled={busy}>
+          Проверить и сохранить SMTP
+        </button>
+        {box.smtp_host && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              if (
+                confirm(
+                  "Сбросить пользовательский SMTP и вернуться к стандартным настройкам?",
+                )
+              )
+                void save(e.currentTarget.form!, true);
+            }}
+          >
+            Сбросить SMTP
+          </button>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {status && <p role="status">{status}</p>}
+      </form>
+    </details>
+  );
+}
 
 function Themes() {
   const [theme, set] = useState(localStorage.theme || "system");
@@ -256,34 +375,37 @@ export function Settings({
               <h2>Почтовые ящики</h2>
               <div className="pref-panel">
                 {me.accounts.map((a) => (
-                  <div key={a.id} className="pref-row">
-                    <div>
-                      <strong>{a.login}</strong>
-                      <p>
-                        {a.host
-                          ? `${a.host} · ${a.state} · ${a.days} дн.`
-                          : "Демонстрационные письма"}
-                      </p>
-                      {a.last_sync ? (
+                  <Fragment key={a.id}>
+                    <div className="pref-row">
+                      <div>
+                        <strong>{a.login}</strong>
                         <p>
-                          Синхронизация:{" "}
-                          {new Date(a.last_sync * 1000).toLocaleString("ru")}
+                          {a.host
+                            ? `${a.protocol === "ews" ? "EWS" : "IMAP"} · ${a.host} · ${a.state} · ${a.days} дн.`
+                            : "Демонстрационные письма"}
                         </p>
-                      ) : null}
+                        {a.last_sync ? (
+                          <p>
+                            Синхронизация:{" "}
+                            {new Date(a.last_sync * 1000).toLocaleString("ru")}
+                          </p>
+                        ) : null}
+                      </div>
+                      <button onClick={() => choose(a.id)}>Открыть</button>
+                      <button
+                        className="danger"
+                        disabled={busy}
+                        onClick={() =>
+                          confirm(
+                            `Отключить ${a.login} и удалить все локальные данные этого ящика?`,
+                          ) && submit(`accounts/${a.id}/delete`, {}, false)
+                        }
+                      >
+                        Отключить
+                      </button>
                     </div>
-                    <button onClick={() => choose(a.id)}>Открыть</button>
-                    <button
-                      className="danger"
-                      disabled={busy}
-                      onClick={() =>
-                        confirm(
-                          `Отключить ${a.login} и удалить все локальные данные этого ящика?`,
-                        ) && submit(`accounts/${a.id}/delete`, {}, false)
-                      }
-                    >
-                      Отключить
-                    </button>
-                  </div>
+                    {a.host && me.smtp_enabled && <SmtpSettings box={a} />}
+                  </Fragment>
                 ))}
                 <div className="pref-row">
                   <button className="primary" onClick={() => choose("")}>

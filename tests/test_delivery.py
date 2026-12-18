@@ -13,6 +13,52 @@ from backend import delivery
 from backend.db import accounts, engine
 
 
+@pytest.mark.parametrize("port,offer_tls", [(587, True), (587, False), (465, True)])
+def test_custom_smtp_transport(monkeypatch, mail_tls, port, offer_tls):
+    seen = []
+
+    class Sink(socketserver.BaseRequestHandler):
+        def handle(self):
+            sock = self.request
+            sock.settimeout(4)
+            if port == 587:
+                sock.sendall(b"220 Hello\r\n")
+                with sock.makefile("rb") as stream:
+                    assert stream.readline().lower().startswith(b"ehlo ")
+                    if not offer_tls:
+                        sock.sendall(b"250-smtp.example.org\r\n250 AUTH PLAIN\r\n")
+                        seen.append(stream.readline())
+                        return
+                    sock.sendall(b"250-smtp.example.org\r\n250 STARTTLS\r\n")
+                    assert stream.readline().strip().upper() == b"STARTTLS"
+                    sock.sendall(b"220 Ready\r\n")
+            with mail_tls.wrap_socket(sock, server_side=True) as tls, tls.makefile("rb") as stream:
+                if port == 465:
+                    tls.sendall(b"220 Hello\r\n")
+                assert stream.readline().lower().startswith(b"ehlo ")
+                tls.sendall(b"250-smtp.example.org\r\n250 AUTH PLAIN\r\n")
+                seen.append(base64.b64decode(stream.readline().split()[-1]))
+                tls.sendall(b"235 OK\r\n")
+
+    monkeypatch.setenv("SMTP_HOSTS", "smtp.example.org")
+    with socketserver.TCPServer(("127.0.0.1", 0), Sink) as sink:
+        sink.timeout = 5
+        connect = socket.create_connection
+        monkeypatch.setattr(delivery, "public_address", lambda host, port: "127.0.0.1")
+        monkeypatch.setattr(
+            socket, "create_connection", lambda addr, timeout: connect(sink.server_address, timeout)
+        )
+        thread = threading.Thread(target=sink.handle_request, daemon=True)
+        thread.start()
+        if offer_tls:
+            delivery.custom_login("smtp.example.org", port, "demo", "fixture").close()
+        else:
+            with pytest.raises(smtplib.SMTPNotSupportedError):
+                delivery.custom_login("smtp.example.org", port, "demo", "fixture")
+        thread.join(timeout=6)
+    assert seen == ([b"\0demo\0fixture"] if offer_tls else [b""])
+
+
 def test_smtp_tls_loopback(register, monkeypatch, mail_tls):
     captured = []
 
@@ -168,3 +214,67 @@ def test_oauth_not_submitted(submission):
         db.execute(accounts.update().values(oauth="google"))
     assert c.post(path + "/send", json=body).status_code == 403
     assert not calls
+
+
+@pytest.mark.parametrize("port", [465, 587])
+def test_custom_smtp_uses_separate_secret(register, monkeypatch, port):
+    c, other = register[0](), register[0]("other@example.org")
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login=r"CORP\demo", password="inbox")
+    ).json()
+    url = f"/api/smtp/{box}"
+    config = dict(
+        host="smtp.example.org",
+        port=port,
+        login="outgoing",
+        sender="from@example.org",
+        password="separate-fixture",
+    )
+    monkeypatch.setenv("SMTP_HOSTS", "")
+    assert c.post(url, json=config).status_code == 400
+    monkeypatch.setenv("SMTP_HOSTS", "smtp.example.org")
+    assert other.post(url, json=config).status_code == 404
+    calls = []
+
+    class Client:
+        def __init__(self, host, selected, **kw):
+            assert (host, selected) == ("smtp.example.org", port)
+            calls.append("connect")
+
+        def starttls(self, context):
+            assert context.check_hostname
+            calls.append("tls")
+
+        def login(self, login, password):
+            assert (login, password) == ("outgoing", "separate-fixture")
+            calls.append("login")
+
+        def mail(self, sender):
+            assert sender == "from@example.org"
+            return 250, b""
+
+        def rcpt(self, recipient):
+            return 250, b""
+
+        def data(self, data):
+            calls.append("data")
+            return 250, b""
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(delivery, "CustomSMTP", Client)
+    assert c.post(url, json=config).is_success
+    assert calls == (["connect", "tls", "login"] if port == 587 else ["connect", "login"])
+    assert "separate-fixture" not in c.get("/api/export").text
+    box_info = c.get("/api/me").json()["accounts"][0]
+    assert "smtp_secret" not in box_info
+    path = f"/api/letters/{box}/"
+    uid = c.post(
+        path + "new", json=dict(revision=0, content=dict(to="one@example.org", html="hi"))
+    ).json()["id"]
+    confirm = dict(confirmed=True, revision=1, smtp=box_info["smtp"])
+    assert c.post(path + uid + "/send", json=confirm).json() == {"delivery": "accepted"}
+    assert calls.count("data") == 1
+    assert c.post(url, json=None).is_success
+    assert c.get("/api/me").json()["accounts"][0]["smtp"] is None

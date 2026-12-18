@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -26,12 +26,14 @@ from .connector import (
     custom_host,
     desktop_custom_imap,
     hosts,
+    permitted,
     suggested_host,
 )
 from .db import accounts as a
 from .db import documents, engine, events, letters, memory, projects
 from .db import messages as m
-from .delivery import server
+from .delivery import custom_login, server
+from .ews import Exchange as EWS
 from .followups import annotate
 from .intelligence import categories, converse, infer
 from .mail_oauth import options as oauth_options
@@ -108,6 +110,11 @@ def me(u=Depends(user)):
                 a.c.days,
                 a.c.last_sync,
                 a.c.oauth,
+                a.c.protocol,
+                a.c.smtp_host,
+                a.c.smtp_port,
+                a.c.smtp_sender,
+                a.c.smtp_login,
                 a.c.folders,
                 a.c.inbox_cursor["sequence"].as_integer().label("arrival"),
                 select(func.min(memory.c.due))
@@ -134,6 +141,8 @@ def me(u=Depends(user)):
             accounts=[dict(r, smtp=server(r)) for r in rows.mappings()],
             hosts=hosts(),
             custom_imap=desktop_custom_imap(),
+            ews_enabled=desktop_custom_imap() or bool(os.getenv("EWS_HOSTS")),
+            smtp_enabled=desktop_custom_imap() or bool(os.getenv("SMTP_HOSTS")),
             providers=PROVIDERS,
             oauth=oauth_options(),
             ai=active(c, u.id),
@@ -144,6 +153,7 @@ def me(u=Depends(user)):
 class Account(BaseModel):
     host: str = ""
     exchange: bool = False
+    protocol: Literal["imap", "ews"] = "imap"
     login: str = Field(default="", max_length=254, pattern=r"^[^\x00-\x1f]*$")
     password: str = Field(default="", max_length=512, pattern=r"^[^\x00-\x1f]*$")
     days: Literal[7, 30, 90] = 7
@@ -166,7 +176,24 @@ def add(b: Account, request: Request, u=Depends(user)):
             raise HTTPException(400, "Используйте вход через Microsoft")
         if not b.login or not b.password:
             raise HTTPException(400, "Введите логин и пароль")
-        if b.exchange:
+        if b.protocol == "ews":
+            if not permitted(b.host, "EWS"):
+                raise HTTPException(
+                    400,
+                    "Укажите разрешённое имя сервера Exchange. Для сервера OpenMail проверьте EWS_HOSTS.",
+                )
+            try:
+                EWS(b.host, b.login, b.password).find("INBOX", 1)
+            except AuthorizationExpired:
+                raise HTTPException(
+                    400, "Exchange отклонил вход. Проверьте логин и поддержку Basic через HTTPS."
+                ) from None
+            except Exception:
+                raise HTTPException(
+                    400,
+                    "Не удалось открыть EWS. Проверьте публичное имя, сертификат и доступ к /EWS/Exchange.asmx.",
+                ) from None
+        elif b.exchange:
             if not custom_host(b.host):
                 raise HTTPException(
                     400, "Укажите DNS-имя своего сервера Exchange без https://, порта и пути."
@@ -199,6 +226,7 @@ def add(b: Account, request: Request, u=Depends(user)):
                 owner=u.id,
                 login=b.login,
                 host=b.host,
+                protocol=b.protocol,
                 secret=cipher.encrypt(b.password.encode()).decode(),
                 days=b.days,
                 state="Демо" if b.demo else "В очереди",
@@ -496,9 +524,9 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
 def export(u=Depends(user)):
     with engine.connect() as c:
         boxes = c.execute(
-            select(a.c.id, a.c.host, a.c.login, a.c.days, a.c.rules, a.c.replies).where(
-                a.c.owner == u.id
-            )
+            select(
+                a.c.id, a.c.host, a.c.login, a.c.protocol, a.c.days, a.c.rules, a.c.replies
+            ).where(a.c.owner == u.id)
         ).mappings()
         data = [dict(b) for b in boxes]
         for box in data:
@@ -521,6 +549,48 @@ def export(u=Depends(user)):
         {"email": u.email, "accounts": data},
         headers={"Content-Disposition": "attachment; filename=openmail.json"},
     )
+
+
+class SMTPConfig(BaseModel, extra="forbid"):
+    host: str = Field(max_length=253)
+    port: Literal[465, 587]
+    sender: EmailStr
+    login: str = Field(min_length=1, max_length=254, pattern=r"^[^\x00-\x1f]+$")
+    password: str = Field(min_length=1, max_length=512, pattern=r"^[^\x00-\x1f]+$")
+
+
+@app.post("/api/smtp/{id}")
+def configure_smtp(id: str, request: Request, b: SMTPConfig | None = None, u=Depends(user)):
+    with engine.connect() as db:
+        row = account(db, id, u)
+        if not row.host:
+            raise HTTPException(400, "В демоящике нет отправки.")
+    if b:
+        throttle(request, u.email, "connect")
+        b.host = b.host.strip().lower()
+        if not permitted(b.host, "SMTP"):
+            raise HTTPException(400, "Проверьте имя SMTP и список SMTP_HOSTS.")
+        if not b.sender.isascii():
+            raise HTTPException(400, "Для отправки нужен адрес латиницей.")
+        try:
+            custom_login(b.host, b.port, b.login, b.password).close()
+        except Exception:
+            raise HTTPException(
+                400, "Не удалось войти в SMTP. Проверьте сервер, порт, TLS и данные входа."
+            ) from None
+    with engine.begin() as db:
+        if not db.execute(
+            a.update()
+            .where(a.c.id == id, a.c.owner == u.id)
+            .values(
+                smtp_host=b.host if b else None,
+                smtp_port=b.port if b else None,
+                smtp_login=b.login if b else None,
+                smtp_sender=b.sender if b else None,
+                smtp_secret=cipher.encrypt(b.password.encode()).decode() if b else None,
+            )
+        ).rowcount:
+            raise HTTPException(404)
 
 
 class Credential(BaseModel):
