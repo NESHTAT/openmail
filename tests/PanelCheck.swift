@@ -70,6 +70,20 @@ func checkPanel(_ app: OpenMail) async {
     try await Task.sleep(for: .milliseconds(600))
     try await expectPage("window.openMailPanel?.('',true)?.recent.length > 0")
     try await expectPage("window.openMailPanel().recent.length === 0")
+    try await run(
+      """
+      window.dispatchEvent(new KeyboardEvent('keydown', {code:'KeyK',key:'л',metaKey:true}));
+      return true;
+      """)
+    try await expectPage("document.activeElement.matches('dialog.quick[open] input')")
+    try await run(
+      """
+      window.openMailPanel('compose');
+      await new Promise(resolve => setTimeout(resolve, 100));
+      return !!document.querySelector('dialog.quick[open]') && !document.querySelector('dialog.composer');
+      """)
+    try await run("document.querySelector('dialog.quick button').click(); return true")
+    try await expectPage("!document.querySelector('dialog.quick')")
     app.window.performClose(nil)
     guard !app.window.isVisible && app.engine.isRunning else { throw CheckError.page("background") }
     app.togglePanel()

@@ -1,6 +1,84 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
+test("Быстрый поиск: команды, контакты, файлы и клавиатура", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    expect((await post("accounts", { demo: true })).ok()).toBeTruthy();
+    await page.goto(origin + "/app");
+    const filter = page.getByPlaceholder("Поиск по почте");
+    await filter.fill("нет такого письма");
+    const quick = page.getByRole("dialog", { name: "Быстрый поиск" });
+    const field = quick.getByRole("combobox");
+    await page.keyboard.press("Control+k");
+    await expect(field).toBeFocused();
+    await field.fill("такой фразы точно нет");
+    await expect(quick.getByRole("status")).toContainText("Ничего не найдено");
+    await field.press("Escape");
+    await expect(quick).toBeHidden();
+    await expect(filter).toHaveValue("нет такого письма");
+    await page.keyboard.press("Meta+k");
+    await field.fill("СЧЕТ");
+    await field.press("Enter");
+    await expect(page.locator(".reader h2")).toContainText("Счёт за печать");
+    await expect(filter).toHaveValue("");
+    await page.keyboard.press("Control+k");
+    await field.fill("мирова");
+    await expect(quick.getByRole("option")).toHaveCount(2);
+    await field.press("ArrowDown");
+    await expect(quick.getByRole("option", { selected: true })).toContainText(
+      "Орбита",
+    );
+    await field.press("ArrowUp");
+    await field.press("Enter");
+    await expect(
+      page
+        .locator(".project-options strong")
+        .filter({ hasText: /анна мирова/i }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    const trigger = page.getByRole("button", {
+      name: "Быстрый поиск",
+      exact: true,
+    });
+    await trigger.click();
+    await field.fill("экраНОВ.csv");
+    expect(
+      await quick.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await quick.getByRole("option", { name: /План экранов/ }).click();
+    await expect(page.locator("#part-0")).toBeInViewport();
+    await trigger.click();
+    await field.fill("Написать");
+    await field.press("Enter");
+    await expect(
+      page.getByRole("dialog", { name: "Новое письмо" }),
+    ).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await expect(quick).toBeHidden();
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
+
 test("Умный поиск: фильтры, переход к файлу и запрос в чате", async ({
   page,
 }) => {

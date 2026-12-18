@@ -188,6 +188,8 @@ web/src/rules.tsx
 web/src/settings.css
 web/src/settings.tsx
 web/src/search.tsx
+web/src/quick-search.tsx
+web/src/quick-search.css
 web/src/sidebar.css
 web/src/sidebar.tsx
 web/src/style.css

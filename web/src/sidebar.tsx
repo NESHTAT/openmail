@@ -50,7 +50,7 @@ const tabs = [
   ],
 ];
 
-const groups = [
+export const groups = [
   [
     "Почта",
     [

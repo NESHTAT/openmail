@@ -1,26 +1,22 @@
-**На Windows и Linux почта теперь открывается в собственном окне.** В меню «Вид» настройте масштаб, а для завершения работы нажмите Ctrl+Q. Внешний браузер нужен только для отдельных действий, например подключения OAuth.
+**Быстрый поиск по ящику.** Нажмите ⌘K на Mac, Ctrl+K на Windows и Linux или лупу в верхней строке. В одном окне можно найти письмо, контакт, вложение по названию или команду. Поиск работает локально.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Первый запуск](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.10/docs/GUIDE.md#первый-запуск)
-
-На всех платформах при запуске встречает Пиксель. Заставка поддерживает светлую и тёмную темы и учитывает системное уменьшение движения.
-
-![Заставка OpenMail](https://raw.githubusercontent.com/NESHTAT/openmail/v0.1.0-alpha.10/docs/launch.png)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Как пользоваться поиском](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.11/docs/GUIDE.md#быстрый-поиск)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.10/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.10/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.10/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.11/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.11/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.11/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- На Mac закройте окно и нажмите на голубя в строке меню. Выберите «Сегодня» или «Написать».
-- Включите «Последние письма», чтобы видеть отправителей и темы. По умолчанию они скрыты.
-- В редакторе письма выделите текст и нажмите «Ссылка». Для подключения OAuth выберите «OpenMail → Открыть в браузере» и войдите в тот же аккаунт.
+- В демоящике введите «Мирова» и выберите контакт или письмо стрелками.
+- Найдите «План экранов.csv» и нажмите Enter, чтобы перейти к вложению.
+- Введите «Написать», чтобы открыть редактор. Esc закрывает поиск без смены фильтра.
 
 ### Перед установкой
 
@@ -30,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовый IMAP. Подключение реальных провайдеров требует дополнительной проверки. Клиент не отправляет письма. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple. Сборка для платформы не заменяет проверку запуска на ней.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.10) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.10/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.11) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.11/docs/QUALIFICATION.md)
