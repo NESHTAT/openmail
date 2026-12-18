@@ -469,6 +469,9 @@ def test_read_attachment_rechecks_source(stand, register, monkeypatch):
     assert stand["reads"] == 2
     assert c.post(path + "/0").is_success and stand["reads"] == 2
     c.post(path + "/0/remove")
+    assert c.post(path + "/0/preview").json()["text"] == "План встречи"
+    assert c.get(path).json() == []
     stand["epoch"] += 1
+    assert c.post(path + "/0/preview").status_code == 409
     assert c.post(path + "/0").status_code == 409
-    assert c.get(path).json() == [] and stand["reads"] == 2
+    assert c.get(path).json() == [] and stand["reads"] == 3

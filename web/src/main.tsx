@@ -5,6 +5,7 @@ import { AddEvent, Calendar, TodayEvents } from "./calendar";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
 import { Actions, useSelection } from "./organize";
+import { Preview } from "./preview";
 import { Settings } from "./settings";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
@@ -85,6 +86,7 @@ export type Me = {
   accounts: Account[];
   hosts: string[];
   custom_imap?: boolean;
+  document_parser?: boolean;
   ews_enabled?: boolean;
   smtp_enabled?: boolean;
   providers: Record<string, string[]>;
@@ -588,10 +590,12 @@ function Connect({
 type DocumentText = { part: number; text: string; sha256: string };
 function Attachments({
   m,
+  parser,
   target,
   onForget,
 }: {
   m: Message;
+  parser: boolean;
   target?: number;
   onForget: () => void;
 }) {
@@ -620,6 +624,8 @@ function Attachments({
       {m.files.map((name, i) => {
         const item = data.find((d) => d.part === i);
         const image = /\.(png|jpe?g)$/i.test(name);
+        const simple = image || /\.(txt|csv)$/i.test(name);
+        const document = /\.(docx|xlsx|pdf)$/i.test(name);
         const Icon = image
           ? FileImage
           : /\.(xlsx|csv)$/i.test(name)
@@ -634,11 +640,14 @@ function Attachments({
             <div className="row">
               <Icon aria-hidden="true" />
               <strong>{name}</strong>
+              {(simple || (parser && document)) && (
+                <Preview name={name} path={`${path}/${i}/preview`} />
+              )}
               {item ? (
                 <button onClick={() => show(expanded === i ? undefined : i)}>
                   {expanded === i ? "Свернуть" : "Открыть текст"}
                 </button>
-              ) : image || /\.(txt|csv|docx|xlsx|pdf)$/i.test(name) ? (
+              ) : parser && (simple || document) ? (
                 <button
                   disabled={busy || isPending || isError}
                   onClick={() =>
@@ -656,9 +665,11 @@ function Attachments({
                         ? "Распознать текст"
                         : "Прочитать локально"}
                 </button>
-              ) : (
+              ) : document ? (
+                <small>Текст доступен в серверной версии</small>
+              ) : !simple ? (
                 <small>Только имя файла</small>
-              )}
+              ) : null}
             </div>
             {item && expanded === i && (
               <>
@@ -692,7 +703,8 @@ function Attachments({
         );
       })}
       <small>
-        Текст сохраняется на вашем сервере для поиска. Модели он не передаётся.
+        Предпросмотр не сохраняется. Распознанный или извлечённый текст
+        сохраняется для поиска и не передаётся модели.
       </small>
     </section>
   );
@@ -885,7 +897,12 @@ function Reader({
         <Remember message={m.id} source={m.body} />
         <AddEvent message={m.id} subject={m.subject} body={m.body} />
         {!!m.files.length && (
-          <Attachments m={m} target={target} onForget={onForget} />
+          <Attachments
+            m={m}
+            parser={!!me.document_parser}
+            target={target}
+            onForget={onForget}
+          />
         )}
       </div>
       <aside className="insights">

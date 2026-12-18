@@ -101,8 +101,11 @@ def test_ews_read_sync_forward_and_access(register, exchange, monkeypatch):
     (again,) = c.get("/api/mail/" + box).json()
     assert again["id"] == item["id"] and not again["unread"]
     assert exchange["calls"].count("GetItem") == 1
+    preview = f"/api/documents/{item['id']}/0/preview"
+    assert c.post(preview).json() == {"rows": [["abc"]]}
     url = f"/api/letters/{box}/prepare/{item['id']}?mode=forward"
     assert c.post(url).json()["files"][0]["data"] == "YWJj"
     exchange["raw"] += b"changed"
+    assert c.post(preview).status_code == 409
     assert c.post(url).status_code == 409
     assert set(exchange["calls"]) == {"FindItem", "GetItem"}

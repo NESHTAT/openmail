@@ -44,6 +44,7 @@ from .models import active, credential
 from .models import router as models_router
 from .organize import router as organize_router
 from .rules import Rules, apply_rules
+from .sandbox import SOCKET
 from .search import Filters, parse, search
 from .worker import record
 
@@ -144,6 +145,7 @@ def me(u=Depends(user)):
             accounts=[dict(r, smtp=server(r)) for r in rows.mappings()],
             hosts=hosts(),
             custom_imap=desktop_custom_imap(),
+            document_parser=Path(SOCKET).is_socket(),
             ews_enabled=desktop_custom_imap() or bool(os.getenv("EWS_HOSTS")),
             smtp_enabled=desktop_custom_imap() or bool(os.getenv("SMTP_HOSTS")),
             providers=PROVIDERS,

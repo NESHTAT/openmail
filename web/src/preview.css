@@ -1,0 +1,90 @@
+.file-preview {
+  width: min(940px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  padding: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.file-preview[open] {
+  display: flex;
+  flex-direction: column;
+}
+.file-preview::backdrop {
+  background: #0d192f88;
+}
+.file-preview header,
+.file-preview footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 14px;
+}
+.file-preview strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 18dvh;
+  overflow: auto;
+}
+.file-preview button {
+  padding: 8px;
+  flex: none;
+}
+.file-preview button svg {
+  width: 18px;
+  height: 18px;
+}
+.file-preview footer {
+  font-size: 13px;
+  color: var(--soft);
+}
+.preview-body {
+  background: var(--bg);
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 70px;
+}
+.preview-body img {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+.preview-body pre,
+.preview-body p,
+.preview-body [role="alert"] {
+  margin: 0;
+  padding: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.preview-body [role="alert"] button {
+  display: block;
+  margin-top: 12px;
+}
+.preview-body table {
+  border-collapse: collapse;
+  font-size: 14px;
+  min-width: 100%;
+}
+.preview-body td,
+.preview-body th {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+  max-width: 360px;
+}
+.preview-body th {
+  min-width: 36px;
+  width: 36px;
+  color: var(--soft);
+  background: var(--panel);
+}
+.preview-body tr:nth-child(even) {
+  background: var(--panel);
+}
