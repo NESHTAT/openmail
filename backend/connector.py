@@ -224,12 +224,12 @@ class Imap:
                 return item[1]
         raise OSError()
 
-    def attachment(self, epoch, uid, part, name, folder="INBOX"):
+    def attachment(self, epoch, uid, part, name, folder="INBOX", digest=None):
         with self.inbox(folder) as (client, current):
             if epoch != current:
                 raise ValueError()
             raw = self.fetch(client, uid)
-        return extract_attachment(raw, part, name)
+        return extract_attachment(raw, part, name, digest)
 
     def snapshot(self, days, known, folder="INBOX", deadline=None, recheck=frozenset()):
         deadline = deadline or time.monotonic() + 120
@@ -284,7 +284,9 @@ class Imap:
             return epoch, flags, fresh, retained
 
 
-def extract_attachment(raw, part, name):
+def extract_attachment(raw, part, name, digest=None):
+    if digest and hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError()
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     files = [p for p in msg.walk() if p.get_filename()]
     if not 0 <= part < len(files) or files[part].get_filename() != name:

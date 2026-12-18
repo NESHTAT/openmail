@@ -1,22 +1,22 @@
-**Свои папки и массовые действия.** Выбирайте до 500 писем, меняйте отметки прочтения и перемещайте письма между папками. Изменения действуют только в OpenMail. Оригиналы на почтовом сервере остаются на месте.
+**Предпросмотр вложений.** Открывайте изображения JPEG и PNG, текст TXT и таблицы CSV прямо в письме. Файлы до 1 МБ. В серверной версии также доступен текст PDF, DOCX и XLSX без исходной вёрстки. Просмотр не сохраняет содержимое в поиске.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Мои папки](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.15/docs/GUIDE.md#мои-папки)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Предпросмотр вложений](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.16/docs/GUIDE.md#предпросмотр-вложений)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.15/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.15/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.15/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.16/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.16/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.16/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- В демоящике откройте «Мои папки» и создайте папку «Работа».
-- Нажмите «Выбрать», отметьте два письма и переместите их в новую папку.
-- Нажмите «Отменить» и проверьте, что письма вернулись.
+- В демоящике откройте письмо про макеты «Орбиты».
+- Нажмите «Просмотр» у «План экранов.csv». Закройте таблицу клавишей Esc.
+- Откройте «Скан заказа.jpg» и увеличьте изображение.
 
 ### Перед установкой
 
@@ -26,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.15) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.15/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.16) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.16/docs/QUALIFICATION.md)

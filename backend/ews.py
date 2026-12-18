@@ -129,8 +129,8 @@ class Exchange:
             raise ValueError()
         return raw
 
-    def attachment(self, epoch, uid, part, name, folder="INBOX"):
-        return extract_attachment(self.raw(self.item_id), part, name)
+    def attachment(self, epoch, uid, part, name, folder="INBOX", digest=None):
+        return extract_attachment(self.raw(self.item_id), part, name, digest)
 
     def scan(self, days, known, folder, deadline, high):
         # EWS IDs are opaque. Keep stable local integers for the notification cursor.

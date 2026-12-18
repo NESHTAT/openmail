@@ -9,6 +9,7 @@ from sqlalchemy import select
 from backend import sandbox
 from backend.db import documents, engine
 from backend.documents import extract
+from backend.preview import preview
 
 
 def archive(entries):
@@ -102,6 +103,43 @@ def test_size_and_format():
     ]:
         with pytest.raises(ValueError):
             extract(kind, body)
+
+
+def test_preview_is_private_and_transient(register):
+    create, _ = register
+    c, other = create(), create("second@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    mid = c.get("/api/mail/" + box).json()[0]["id"]
+    path = f"/api/documents/{mid}"
+    assert other.post(path + "/0/preview").status_code == 404
+    assert c.post(path + "/-1/preview").status_code == 404
+    response = c.post(path + "/0/preview")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["rows"][2] == ["Каталог", "03", "На проверке"]
+    assert c.post(path + "/1/preview").json()["image"].startswith("data:image/jpeg;base64,")
+    assert c.get(path).json() == []
+    assert c.get("/api/export").json()["accounts"][0]["documents"] == []
+
+
+def test_preview_limits_and_plain_content(monkeypatch):
+    assert preview("csv", b'Name,Note\nA,"a,b"')["rows"][1] == ["A", "a,b"]
+    assert preview("csv", b"x;y\n" * 201)["truncated"]
+    assert preview("txt", b"<script>")["text"] == "<script>"
+    assert preview("txt", b"a" * 40001)["truncated"]
+    for kind, data in [
+        ("png", b"<svg/>"),
+        ("jpeg", b"\xff\xd8\xff\xc0"),
+        ("txt", b"a" * 1000001),
+        ("png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (5000).to_bytes(4, "big") * 2),
+        ("csv", b"\0"),
+        ("html", b"<script>"),
+    ]:
+        with pytest.raises(ValueError):
+            preview(kind, data)
+    monkeypatch.setattr(sandbox, "request", extract)
+    assert preview("pdf", sample_pdf()) == {"text": "Страница 1\nProject Orion", "extracted": True}
+    assert preview("docx", archive(DOC))["text"].startswith("Заявка")
+    assert "[формула]" in preview("xlsx", archive(SHEET))["text"]
 
 
 def test_isolated_search_and_removal(register, monkeypatch):

@@ -4,12 +4,13 @@ import { useState, FormEvent } from "react";
 export const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchInterval: 10000 } },
 });
-export async function api(url: string, data?: unknown) {
+export async function api(url: string, data?: unknown, signal?: AbortSignal) {
   const res = await fetch(
     "/api/" + url,
     data === undefined
-      ? {}
+      ? { signal }
       : {
+          signal,
           method: "POST",
           headers: { "Content-Type": "application/json", "X-OpenMail": "1" },
           body: JSON.stringify(data),

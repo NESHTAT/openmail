@@ -66,6 +66,30 @@ test("Быстрый поиск: команды, контакты, файлы и
     ).toBeTruthy();
     await quick.getByRole("option", { name: /План экранов/ }).click();
     await expect(page.locator("#part-0")).toBeInViewport();
+    await page
+      .getByRole("button", { name: "Предпросмотр: План экранов.csv" })
+      .click();
+    const preview = page.locator("dialog.file-preview[open]");
+    await expect(preview.getByRole("cell", { name: "Каталог" })).toBeVisible();
+    await expect(
+      preview.getByRole("cell", { name: "03", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Предпросмотр: Скан заказа.jpg" })
+      .click();
+    const image = preview.getByRole("img");
+    await expect
+      .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBeGreaterThan(0);
+    await preview.getByRole("button", { name: "Увеличить" }).click();
+    await expect(preview).toContainText("150%");
+    expect(
+      await preview.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await preview.getByRole("button", { name: "Закрыть предпросмотр" }).click();
+    await expect(page.locator(".file-preview img")).toHaveCount(0);
     await trigger.click();
     await field.fill("Написать");
     await field.press("Enter");
