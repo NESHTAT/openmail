@@ -77,6 +77,7 @@ export type Me = {
   email: string;
   accounts: Account[];
   hosts: string[];
+  custom_imap?: boolean;
   providers: Record<string, string[]>;
   oauth: Record<string, { host: string; configured: boolean }>;
   categories: string[];
@@ -176,15 +177,26 @@ function Connect({
   section?: string;
 }) {
   const { run, busy } = useAction();
-  const add = (b: unknown) =>
+  const add = (b: Record<string, unknown>) =>
     run(async () => {
-      const id = await api("accounts", b);
-      await client.invalidateQueries({ queryKey: ["me"] });
-      choose(id);
+      setIssue("");
+      try {
+        const id = await api("accounts", b);
+        await client.invalidateQueries({ queryKey: ["me"] });
+        choose(id);
+      } catch (error) {
+        if (!b.exchange) throw error;
+        setIssue(
+          error instanceof Error
+            ? error.message
+            : "Не удалось подключиться к Exchange.",
+        );
+      }
     });
   const demo = me.accounts.find((a) => !a.host);
   const [login, setLogin] = useState("");
   const [manual, setManual] = useState("");
+  const [customHost, setCustomHost] = useState("");
   const [days, setDays] = useState("7");
   const [viaOAuth, setOAuth] = useState<boolean>();
   const [issue, setIssue] = useState("");
@@ -196,14 +208,24 @@ function Connect({
   const suggested = Object.keys(me.providers).find(
     (host) => domain && me.providers[host].includes(domain),
   );
-  const host = suggested || manual;
-  const allowed = me.hosts.includes(host);
+  const exchange = !suggested && manual === "@exchange";
+  const host = exchange ? customHost.trim().toLowerCase() : suggested || manual;
+  const validHost =
+    host.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
+  const allowed = exchange
+    ? validHost &&
+      !Object.hasOwn(me.providers, host) &&
+      (me.custom_imap || me.hosts.includes(host))
+    : me.hosts.includes(host);
   const service = Object.keys(me.oauth).find(
     (name) => me.oauth[name].host === host,
   );
   const config = service ? me.oauth[service] : undefined;
   const external =
-    service && (service === "microsoft" || (viaOAuth ?? config?.configured));
+    !exchange &&
+    service &&
+    (service === "microsoft" || (viaOAuth ?? config?.configured));
   const label = service === "google" ? "Google" : "Microsoft";
   return (
     <section className="center">
@@ -253,7 +275,7 @@ function Connect({
             );
             return;
           }
-          if (allowed) add({ ...f, host, days: Number(f.days) });
+          if (allowed) add({ ...f, host, exchange, days: Number(f.days) });
         }}
       >
         <h2>Подключите почту</h2>
@@ -267,10 +289,11 @@ function Connect({
           placeholder="Адрес почты или логин"
           aria-label="Адрес почты или логин"
           autoComplete="username"
+          disabled={busy || authorizing}
           value={login}
           onChange={(e) => {
             setLogin(e.target.value);
-            setManual("");
+            if (suggested) setManual("");
             setOAuth(undefined);
             setIssue("");
           }}
@@ -278,12 +301,15 @@ function Connect({
         {suggested ? (
           <small>IMAP · {suggested} · TLS 993</small>
         ) : (
-          me.hosts.length > 0 &&
-          (login.trim() ? (
+          (me.hosts.length > 0 || me.custom_imap) && (
             <CategoryPicker
               label="Сервер IMAP"
-              options={me.hosts}
-              display={(host) => host || "Выберите сервер IMAP"}
+              options={[...me.hosts, "@exchange"]}
+              display={(host) =>
+                host === "@exchange"
+                  ? "Exchange — свой сервер"
+                  : host || "Выберите сервер IMAP"
+              }
               disabled={busy || authorizing}
               value={manual}
               onChange={(host) => {
@@ -292,9 +318,43 @@ function Connect({
                 setIssue("");
               }}
             />
-          ) : (
-            <small>Введите полный адрес, чтобы подобрать сервер.</small>
-          ))
+          )
+        )}
+        {exchange && (
+          <>
+            <label className="exchange-host">
+              Сервер Exchange
+              <input
+                autoFocus
+                required
+                autoCapitalize="none"
+                spellCheck={false}
+                autoComplete="off"
+                disabled={busy || authorizing}
+                placeholder="mail.company.ru"
+                maxLength={253}
+                value={customHost}
+                onChange={(e) => {
+                  setCustomHost(e.target.value);
+                  setIssue("");
+                }}
+              />
+            </label>
+            <small>
+              IMAP · TLS 993 · Только чтение. Введите публичное имя сервера без
+              https:// и /owa. Для Exchange Online выберите
+              outlook.office365.com.
+            </small>
+            {host && !allowed && (
+              <small role="alert">
+                {!validHost
+                  ? "Укажите имя вида mail.company.ru без порта и пути."
+                  : Object.hasOwn(me.providers, host)
+                    ? "Выберите этот сервер из списка."
+                    : "Администратор должен добавить сервер в IMAP_HOSTS."}
+              </small>
+            )}
+          </>
         )}
         {allowed ? (
           <>
@@ -383,30 +443,43 @@ function Connect({
               </div>
             ) : (
               <>
-                <small>
-                  Включите IMAP в настройках почты и используйте отдельный
-                  пароль приложения.
-                  {passwordPages[host] && (
-                    <>
-                      {" "}
-                      <a
-                        href={passwordPages[host]}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Создать пароль приложения
-                      </a>
-                    </>
-                  )}
-                </small>
+                {exchange ? (
+                  <small>
+                    Используйте логин для IMAP (например, CORP\login или адрес
+                    почты) и пароль, выданный для этого сервера. Подключение
+                    будет проверено до сохранения.
+                  </small>
+                ) : (
+                  <small>
+                    Включите IMAP в настройках почты и используйте отдельный
+                    пароль приложения.
+                    {passwordPages[host] && (
+                      <>
+                        {" "}
+                        <a
+                          href={passwordPages[host]}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Создать пароль приложения
+                        </a>
+                      </>
+                    )}
+                  </small>
+                )}
                 <input
-                  key={host}
+                  key={exchange ? `${host}:${login}` : host}
                   type="password"
                   name="password"
                   autoComplete="new-password"
-                  aria-label="Пароль приложения"
+                  aria-label={
+                    exchange ? "Пароль Exchange" : "Пароль приложения"
+                  }
+                  disabled={busy || authorizing}
                   required
-                  placeholder="Пароль приложения"
+                  placeholder={
+                    exchange ? "Пароль Exchange" : "Пароль приложения"
+                  }
                 />
               </>
             )}
@@ -430,12 +503,14 @@ function Connect({
                 <Pixels />
               ) : external ? (
                 `Войти через ${label}`
+              ) : exchange ? (
+                "Проверить и подключить"
               ) : (
                 "Подключить"
               )}
             </button>
           </>
-        ) : suggested || !me.hosts.length ? (
+        ) : suggested || (!me.hosts.length && !me.custom_imap) ? (
           <p>
             Сервер {suggested} не разрешён. Добавьте его в список{" "}
             <code>IMAP_HOSTS</code> и перезапустите OpenMail.

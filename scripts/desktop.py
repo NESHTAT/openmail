@@ -47,6 +47,8 @@ def main():
         OPENMAIL_LOCAL_MODELS="1",
         SSL_CERT_FILE=certifi.where(),
     )
+    # An operator-supplied list, including an empty one, always takes precedence.
+    os.environ["OPENMAIL_DESKTOP_CUSTOM_IMAP"] = "0" if "IMAP_HOSTS" in os.environ else "1"
     os.environ.setdefault("IMAP_HOSTS", ",".join(PROVIDERS))
     command.upgrade(Config("alembic.ini"), "head")
     from backend.main import app
