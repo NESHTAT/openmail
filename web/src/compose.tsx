@@ -23,6 +23,7 @@ import "./compose.css";
 type Summary = { id: string; subject: string; updated: number };
 type FileItem = { name: string; image: string; data: string };
 type Content = {
+  references?: string[];
   to: string;
   cc: string;
   bcc: string;
@@ -35,7 +36,14 @@ type Draft = {
   content: Content;
   files: FileItem[];
 };
+export type Source = { message: string; mode: "reply" | "all" | "forward" };
+const titles = {
+  reply: "Ответить",
+  all: "Ответить всем",
+  forward: "Переслать",
+};
 type Props = {
+  source?: Source;
   account: string;
   login: string;
   id: string;
@@ -69,15 +77,26 @@ export function useLetters(account: string) {
 }
 export function Composer(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [textOnly, setTextOnly] = useState(false);
+  const { source } = props;
   const query = useQuery<Draft>({
-    queryKey: ["letter", props.account, props.id],
-    queryFn: () => api(path(props.account) + "/" + props.id),
-    enabled: props.id !== "new",
+    queryKey: ["letter", props.account, props.id, source, textOnly],
+    queryFn: async () =>
+      source
+        ? {
+            ...(await api(
+              `${path(props.account)}/prepare/${source.message}?mode=${source.mode}&text_only=${textOnly}`,
+              null,
+            )),
+            id: "new",
+          }
+        : api(path(props.account) + "/" + props.id),
+    enabled: !!source || props.id !== "new",
     gcTime: 0,
     staleTime: "static",
     refetchInterval: false,
   });
-  const initial = props.id === "new" ? empty : query.data;
+  const initial = !source && props.id === "new" ? empty : query.data;
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -87,7 +106,7 @@ export function Composer(props: Props) {
     <dialog
       ref={dialog}
       className="composer"
-      aria-label="Новое письмо"
+      aria-label={source ? titles[source.mode] : "Новое письмо"}
       onCancel={(e) => {
         e.preventDefault();
         dialog.current
@@ -97,10 +116,21 @@ export function Composer(props: Props) {
       onKeyDown={(e) => e.stopPropagation()}
     >
       {initial ? (
-        <Editor {...props} initial={initial} />
+        <Editor {...props} initial={initial} textOnly={textOnly} />
       ) : (
         <>
-          <p>{query.isError ? "Черновик недоступен." : "Открываю черновик…"}</p>
+          <p>
+            {query.isError
+              ? query.error.message
+              : source
+                ? "Готовлю письмо…"
+                : "Открываю черновик…"}
+          </p>
+          {source && query.isError && !textOnly && (
+            <button onClick={() => setTextOnly(true)}>
+              Только сохранённый текст, без адресатов и файлов
+            </button>
+          )}
           <button className="close-letter" onClick={props.close}>
             Закрыть
           </button>
@@ -129,12 +159,14 @@ const failure = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сохранения.";
 
 function Editor({
+  source,
+  textOnly,
   account,
   login,
   initial,
   mail,
   close,
-}: Props & { initial: Draft }) {
+}: Props & { initial: Draft; textOnly: boolean }) {
   const editor = useRef<HTMLDivElement>(null);
   const linkDialog = useRef<HTMLDialogElement>(null);
   const linkRange = useRef<Range | null>(null);
@@ -148,7 +180,7 @@ function Editor({
   const [text, updateText] = useState("");
   const [tips, review] = useState(false);
   const current = useRef(initial);
-  const saved = useRef(initial);
+  const saved = useRef(source ? empty : initial);
   const timer = useRef<number>(undefined);
   const pending = useRef<Promise<boolean> | null>(null);
   const reading = useRef(false);
@@ -158,6 +190,13 @@ function Editor({
   useEffect(() => {
     const node = editor.current!;
     node.innerHTML = clean(initial.content.html);
+    if (source) {
+      capture();
+      if (!textOnly && source.mode !== "forward" && initial.content.to) {
+        node.focus();
+        window.getSelection()?.collapse(node, 0);
+      }
+    }
     updateText(node.innerText);
     function prevent(e: BeforeUnloadEvent) {
       if (current.current !== saved.current || reading.current) {
@@ -335,7 +374,7 @@ function Editor({
       }}
     >
       <header>
-        <h2>Новое письмо</h2>
+        <h2>{source ? titles[source.mode] : "Новое письмо"}</h2>
         <small role="status">{status}</small>
         <button
           className="close-letter"
@@ -348,6 +387,15 @@ function Editor({
       </header>
       <fieldset disabled={busy}>
         <small>Ящик: {login}</small>
+        {source && (
+          <small>
+            {textOnly
+              ? "Только сохранённый текст. Проверьте полноту цитаты и добавьте адресатов вручную."
+              : source.mode === "forward"
+                ? "Проверьте цитату и вложения перед экспортом."
+                : "Проверьте адресатов, в том числе свои дополнительные адреса."}
+          </small>
+        )}
         {(["to", "cc", "bcc", "subject"] as const).map((key, i) => (
           <label className="letter-line" key={key}>
             {["Кому", "Копия", "Скрытая копия", "Тема"][i]}

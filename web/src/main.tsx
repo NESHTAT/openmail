@@ -11,7 +11,7 @@ import { SmartSearch } from "./search";
 import { QuickSearch } from "./quick-search";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
-import { Composer, useLetters } from "./compose";
+import { Composer, useLetters, type Source } from "./compose";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -26,6 +26,9 @@ import {
 import { MotionConfig, motion } from "motion/react";
 import {
   Inbox,
+  Reply,
+  ReplyAll,
+  Forward,
   FilePenLine,
   FileImage,
   FileSpreadsheet,
@@ -647,6 +650,7 @@ function useDrafts(email: string) {
 }
 
 function Reader({
+  compose,
   m,
   drafts,
   me,
@@ -657,6 +661,7 @@ function Reader({
 }: {
   m: Message;
   drafts: ReturnType<typeof useDrafts>;
+  compose: (mode: Source["mode"]) => void;
   me: Me;
   thread: Message[];
   open: (id: string) => void;
@@ -708,6 +713,20 @@ function Reader({
               ? new Date(m.received * 1000).toLocaleString("ru")
               : "Дата не указана"}
           </small>
+        </div>
+        <div className="reply-actions">
+          <button onClick={() => compose("reply")}>
+            <Reply />
+            Ответить
+          </button>
+          <button onClick={() => compose("all")}>
+            <ReplyAll />
+            Ответить всем
+          </button>
+          <button onClick={() => compose("forward")}>
+            <Forward />
+            Переслать
+          </button>
         </div>
         <div className="body">{m.body}</div>
         {!!x.promises?.length && (
@@ -970,6 +989,11 @@ function Workspace({
     [id, selectMessage] = useState("");
   const [target, focusPart] = useState<number>();
   const [writing, write] = useState(initialPage === "compose" ? "new" : "");
+  const [response, respond] = useState<{
+    source: Source;
+    box: Account;
+    mail: Message[];
+  }>();
   const letters = useLetters(a.id);
   const standalone =
     tab === "Черновики"
@@ -1270,13 +1294,17 @@ function Workspace({
         />
       )}
       <main className="desk">
-        {writing && (
+        {(writing || response) && (
           <Composer
-            account={a.id}
-            login={a.login || "Демоящик"}
-            id={writing}
-            mail={list}
-            close={() => write("")}
+            source={response?.source}
+            account={response?.box.id ?? a.id}
+            login={(response?.box ?? a).login || "Демоящик"}
+            id={writing || "new"}
+            mail={response?.mail ?? list}
+            close={() => {
+              write("");
+              respond(undefined);
+            }}
           />
         )}
         <Sidebar
@@ -1807,6 +1835,13 @@ function Workspace({
                 <Collecting label={progress} />
               ) : selected ? (
                 <Reader
+                  compose={(mode) =>
+                    respond({
+                      source: { mode, message: selected.id },
+                      box: context,
+                      mail: contextList,
+                    })
+                  }
                   key={selected.id}
                   m={selected}
                   drafts={drafts}

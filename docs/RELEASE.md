@@ -1,22 +1,22 @@
-**Быстрый поиск по ящику.** Нажмите ⌘K на Mac, Ctrl+K на Windows и Linux или лупу в верхней строке. В одном окне можно найти письмо, контакт, вложение по названию или команду. Поиск работает локально.
+**Ответы и пересылка.** В открытом письме выберите «Ответить», «Ответить всем» или «Переслать». OpenMail подготовит редактируемую цитату. При пересылке можно выбрать, какие вложения оставить. Черновик сохраняется в исходном ящике. Для отправки экспортируйте EML и откройте его в другом клиенте.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Как пользоваться поиском](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.11/docs/GUIDE.md#быстрый-поиск)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Ответы и пересылка](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.12/docs/GUIDE.md#ответы-и-пересылка)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.11/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.11/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.11/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.12/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.12/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.12/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- В демоящике введите «Мирова» и выберите контакт или письмо стрелками.
-- Найдите «План экранов.csv» и нажмите Enter, чтобы перейти к вложению.
-- Введите «Написать», чтобы открыть редактор. Esc закрывает поиск без смены фильтра.
+- Откройте в демоящике письмо про макеты «Орбиты».
+- Нажмите «Переслать», удалите скан и оставьте таблицу.
+- Сохраните письмо, откройте его из «Черновиков» и скачайте EML.
 
 ### Перед установкой
 
@@ -26,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовый IMAP. Подключение реальных провайдеров требует дополнительной проверки. Клиент не отправляет письма. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple. Сборка для платформы не заменяет проверку запуска на ней.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.11) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.11/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.12) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.12/docs/QUALIFICATION.md)
