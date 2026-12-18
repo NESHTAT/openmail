@@ -118,11 +118,14 @@ def reply_addresses(msg, login, sent, all_recipients):
 def original(row, digest):
     if not digest:
         raise ValueError()
-    imap = mailbox(row)
-    with imap.inbox(row.folder) as (client, epoch):
-        if epoch != row.epoch:
-            raise ValueError()
-        raw = imap.fetch(client, row.uid)
+    source = mailbox(row)
+    if row.protocol == "ews":
+        raw = source.raw(row.ews_id)
+    else:
+        with source.inbox(row.folder) as (client, epoch):
+            if epoch != row.epoch:
+                raise ValueError()
+            raw = source.fetch(client, row.uid)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError()
     return BytesParser(policy=policy.default).parsebytes(raw)
@@ -207,7 +210,9 @@ def prepare(
             if forward:
                 files = forwarded_files(msg, row.files)
             elif msg is not None:
-                to, cc = reply_addresses(msg, row.login, row.folder == "SENT", mode == "all")
+                to, cc = reply_addresses(
+                    msg, row.smtp_sender or row.login, row.folder == "SENT", mode == "all"
+                )
             else:
                 to = {
                     "Анна Мирова": "anna@example.org",
@@ -416,7 +421,9 @@ def send(box: str, uid: str, b: Confirmation, request: Request, u=Depends(user))
         ).first()
     if not account or not (host := server(account)) or host != b.smtp:
         raise HTTPException(403, "Отправка недоступна для этого ящика.")
-    args = envelope(render(row), "demo@example.org" if host == "demo" else account.login)
+    args = envelope(
+        render(row), "demo@example.org" if host == "demo" else account.smtp_sender or account.login
+    )
     throttle(request, u.email, "submit")
     # Commit the claim before opening a socket. Even a crash must not replay DATA.
     version = b.revision + 1

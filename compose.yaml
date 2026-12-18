@@ -12,6 +12,8 @@ x-runtime: &runtime
     OPENMAIL_HTTPS: ${OPENMAIL_HTTPS:-0}
     OPENMAIL_HOSTS: ${OPENMAIL_HOSTS:-127.0.0.1,localhost}
     IMAP_HOSTS: ${IMAP_HOSTS:-}
+    EWS_HOSTS: ${EWS_HOSTS:-}
+    SMTP_HOSTS: ${SMTP_HOSTS:-}
   depends_on:
     migrate: {condition: service_completed_successfully}
   restart: unless-stopped

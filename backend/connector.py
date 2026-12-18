@@ -112,9 +112,22 @@ def resolve(host):
     allowed = host in hosts() or (desktop_custom_imap() and custom_host(host))
     if not allowed or not re.fullmatch(r"[a-z0-9.-]+", host):
         raise ValueError()
+    return public_address(host, 993)
+
+
+def permitted(host, protocol):
+    setting = os.getenv(protocol + "_HOSTS")
+    return custom_host(host) and (
+        desktop_custom_imap()
+        if setting is None
+        else host in [s.strip().lower() for s in setting.split(",")]
+    )
+
+
+def public_address(host, port):
     addresses = [
         ipaddress.ip_address(x[4][0])
-        for x in socket.getaddrinfo(host, 993, type=socket.SOCK_STREAM)
+        for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     ]
     if not addresses or any(
         not ip.is_global or ip.is_multicast or getattr(ip, "ipv4_mapped", None) for ip in addresses
@@ -216,14 +229,7 @@ class Imap:
             if epoch != current:
                 raise ValueError()
             raw = self.fetch(client, uid)
-        msg = BytesParser(policy=policy.default).parsebytes(raw)
-        files = [p for p in msg.walk() if p.get_filename()]
-        if not 0 <= part < len(files) or files[part].get_filename() != name:
-            raise ValueError()
-        data = files[part].get_payload(decode=True)
-        if not data or files[part].defects:
-            raise ValueError()
-        return data
+        return extract_attachment(raw, part, name)
 
     def snapshot(self, days, known, folder="INBOX", deadline=None, recheck=frozenset()):
         deadline = deadline or time.monotonic() + 120
@@ -276,3 +282,14 @@ class Imap:
             if set(flags) != set(ids):
                 raise OSError()
             return epoch, flags, fresh, retained
+
+
+def extract_attachment(raw, part, name):
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    files = [p for p in msg.walk() if p.get_filename()]
+    if not 0 <= part < len(files) or files[part].get_filename() != name:
+        raise ValueError()
+    data = files[part].get_payload(decode=True)
+    if not data or files[part].defects:
+        raise ValueError()
+    return data

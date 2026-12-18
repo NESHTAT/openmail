@@ -89,9 +89,9 @@ def tick():
                 known = {
                     (r.epoch, r.uid): r
                     for r in c.execute(
-                        select(m.c.id, m.c.uid, m.c.epoch, m.c.unread, m.c.mime_sha256).where(
-                            m.c.account == row.id, m.c.folder == folder
-                        )
+                        select(
+                            m.c.id, m.c.uid, m.c.epoch, m.c.unread, m.c.mime_sha256, m.c.ews_id
+                        ).where(m.c.account == row.id, m.c.folder == folder)
                     )
                 }
             try:
@@ -102,7 +102,14 @@ def tick():
                     if r.mime_sha256 is None and folder in ("INBOX", "ARCHIVE") and archive_enabled
                 }
                 staged = {(e, uid) for e, uid, _ in candidates.get(folder, [])}
-                snapshot = client.snapshot(row.days, set(known) | staged, folder, deadline, recheck)
+                if row.protocol == "ews":
+                    snapshot = client.scan(
+                        row.days, known, folder, deadline, (row.inbox_cursor or {}).get("high", 0)
+                    )
+                else:
+                    snapshot = client.snapshot(
+                        row.days, set(known) | staged, folder, deadline, recheck
+                    )
             except AuthorizationExpired:
                 raise
             except Exception as exc:
@@ -152,7 +159,13 @@ def tick():
                 a.update()
                 .where(guard)
                 .values(
-                    state=("Повторите вход" if row.oauth else "Обновите пароль IMAP")
+                    state=(
+                        "Повторите вход"
+                        if row.oauth
+                        else "Обновите пароль EWS"
+                        if row.protocol == "ews"
+                        else "Обновите пароль IMAP"
+                    )
                     if expired
                     else "Ошибка подключения или чтения",
                     lease=None,
