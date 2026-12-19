@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { api, client, fields, useAction, useOffline } from "./client";
 import { Memory, Remember, Deadlines } from "./memory";
 import { AddEvent, Calendar, TodayEvents } from "./calendar";
@@ -713,6 +713,7 @@ function Attachments({
     </section>
   );
 }
+const pageSize = 100;
 const folders: Record<string, string> = {
   Отправленные: "SENT",
   Архив: "ARCHIVE",
@@ -1262,41 +1263,47 @@ function Workspace({
     focusPart(part);
   }
   const { run, busy } = useAction();
-  const filters: Record<string, (m: Message) => unknown> = {
-    Все: (m) => m.folder === "INBOX",
-    "Общая лента": (m) => m.folder === "INBOX",
-    Новые: (m) => m.folder === "INBOX" && m.unread,
-    Важные: (m) => m.folder === "INBOX" && m.analysis.important,
-    "Ждут ответа": (m) => m.folder === "INBOX" && m.analysis.reply,
-    "Жду ответа": (m) => m.analysis.waiting,
-    Обещания: (m) => m.analysis.promises?.length,
-    Поручения: (m) => ["предложено", "принято"].includes(m.task),
-    Черновики: (m) => m.draft,
-    Исходящие: () => false,
-    Вложения: (m) => !["TRASH", "JUNK"].includes(m.folder) && m.files.length,
-    ...Object.fromEntries(
-      Object.entries(folders).map(([label, role]) => [
-        label,
-        (m: Message) =>
-          m.folder === role && !m.local_folder?.startsWith("local:"),
-      ]),
-    ),
-    ...Object.fromEntries(
-      Object.keys(a.local_folders ?? {}).map((key) => [
-        key,
-        (m: Message) => m.local_folder === key,
-      ]),
-    ),
-  };
-  const counts = Object.fromEntries(
-    Object.entries(filters).map(([name, test]) => [
-      name,
-      list.filter(test).length,
-    ]),
+  const filters = useMemo<Record<string, (m: Message) => unknown>>(
+    () => ({
+      Все: (m) => m.folder === "INBOX",
+      "Общая лента": (m) => m.folder === "INBOX",
+      Новые: (m) => m.folder === "INBOX" && m.unread,
+      Важные: (m) => m.folder === "INBOX" && m.analysis.important,
+      "Ждут ответа": (m) => m.folder === "INBOX" && m.analysis.reply,
+      "Жду ответа": (m) => m.analysis.waiting,
+      Обещания: (m) => m.analysis.promises?.length,
+      Поручения: (m) => ["предложено", "принято"].includes(m.task),
+      Черновики: (m) => m.draft,
+      Исходящие: () => false,
+      Вложения: (m) => !["TRASH", "JUNK"].includes(m.folder) && m.files.length,
+      ...Object.fromEntries(
+        Object.entries(folders).map(([label, role]) => [
+          label,
+          (m: Message) =>
+            m.folder === role && !m.local_folder?.startsWith("local:"),
+        ]),
+      ),
+      ...Object.fromEntries(
+        Object.keys(a.local_folders ?? {}).map((key) => [
+          key,
+          (m: Message) => m.local_folder === key,
+        ]),
+      ),
+    }),
+    [a.local_folders],
   );
-  delete counts["Общая лента"];
-  for (const row of letters.data ?? [])
-    counts[row.delivery ? "Исходящие" : "Черновики"]++;
+  const counts = useMemo(() => {
+    const counts = Object.fromEntries(
+      Object.entries(filters).map(([name, test]) => [
+        name,
+        list.filter(test).length,
+      ]),
+    );
+    delete counts["Общая лента"];
+    for (const row of letters.data ?? [])
+      counts[row.delivery ? "Исходящие" : "Черновики"]++;
+    return counts;
+  }, [filters, list, letters.data]);
   useEffect(() => {
     if (!navigator.userAgent.includes("OpenMailMac/")) return;
     // The native panel reads a snapshot on demand, never a session token or message body.
@@ -1346,26 +1353,33 @@ function Workspace({
       delete bridge.openMailPanel;
     };
   });
-  const grouped = new Map<string, Message[]>();
-  for (const item of mail) {
-    const key = threadKey(item);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key)!.push(item);
-  }
-  const filtered = mail.filter(
-    (m) =>
-      filters[tab]?.(m) &&
-      [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
-        .join(" ")
-        .toLowerCase()
-        .includes(q.toLowerCase()),
-  );
-  const heads = new Map<string, Message>();
-  for (const m of filtered) {
-    const key = threadKey(m);
-    if (!heads.has(key)) heads.set(key, m);
-  }
-  const matches = Array.from(heads.values());
+  const grouped = useMemo(() => {
+    const grouped = new Map<string, Message[]>();
+    for (const item of mail) {
+      const key = threadKey(item);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key)!.push(item);
+    }
+    return grouped;
+  }, [mail]);
+  const { filtered, heads, matches } = useMemo(() => {
+    const needle = q.toLowerCase();
+    const filtered = mail.filter(
+      (m) =>
+        filters[tab]?.(m) &&
+        (!needle ||
+          [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
+            .join(" ")
+            .toLowerCase()
+            .includes(needle)),
+    );
+    const heads = new Map<string, Message>();
+    for (const m of filtered) {
+      const key = threadKey(m);
+      if (!heads.has(key)) heads.set(key, m);
+    }
+    return { filtered, heads, matches: Array.from(heads.values()) };
+  }, [mail, tab, filters, q]);
   const loading =
     ((isLoading || extra.some((result) => result.isLoading)) && !mail.length) ||
     (!isError && !mail.length && syncing(a));
@@ -1383,6 +1397,30 @@ function Workspace({
       : matches[0];
   const head = selected && heads.get(threadKey(selected));
   const index = head ? matches.indexOf(head) : -1;
+  const rows = selection.picked ? filtered : matches;
+  const totalRows = standalone.length + rows.length;
+  const [cursor, setCursor] = useState(0);
+  const pageCount = Math.ceil(totalRows / pageSize);
+  const pageIndex = Math.max(0, Math.min(cursor, pageCount - 1));
+  const start = pageIndex * pageSize;
+  useEffect(() => {
+    setCursor(0);
+  }, [tab, q, !!selection.picked]);
+  useEffect(() => {
+    if (id && index >= 0 && !selection.picked)
+      setCursor(Math.floor((standalone.length + index) / pageSize));
+  }, [id, index, standalone.length, !!selection.picked]);
+  function turnPage(next: number) {
+    setCursor(next);
+    if (!selection.picked) {
+      const first = next * pageSize - standalone.length;
+      selectMessage(
+        first <= -pageSize ? "" : (matches[Math.max(0, first)]?.id ?? ""),
+      );
+      focusPart(undefined);
+      reader.current?.scrollTo(0, 0);
+    }
+  }
   const context =
     unified && selected
       ? me.accounts.find((box) => box.id === selected.account) || a
@@ -1605,12 +1643,12 @@ function Workspace({
                     : `Входящие · ящиков: ${me.accounts.length}`}
               </small>
             )}
-            <div className="letters" key={tab + ":" + loading}>
+            <div className="letters" key={`${tab}:${loading}:${pageIndex}`}>
               {(tab === "Черновики" || tab === "Исходящие") &&
                 letters.isError && (
                   <p role="alert">Не удалось загрузить новые письма.</p>
                 )}
-              {standalone.map((row) => (
+              {standalone.slice(start, start + pageSize).map((row) => (
                 <button
                   key={row.id}
                   className="letter"
@@ -1636,107 +1674,114 @@ function Workspace({
                   <Skeleton />
                 </>
               ) : matches.length ? (
-                (selection.picked ? filtered : matches).map((m) => (
-                  <button
-                    key={m.id}
-                    className={
-                      "letter " +
-                      (m === head && !tool && !selection.picked ? "active" : "")
-                    }
-                    aria-pressed={selection.picked?.some(
-                      (row) => row.id === m.id,
-                    )}
-                    onClick={() =>
-                      selection.picked ? selection.toggle(m) : open(m.id)
-                    }
-                  >
-                    {m === head && !tool && !selection.picked && (
-                      <motion.i
-                        className="selected-letter"
-                        layoutId="current-letter"
-                        transition={{
-                          type: "spring",
-                          stiffness: 385,
-                          damping: 36,
-                        }}
-                      />
-                    )}
-                    {selection.picked ? (
-                      <span className="pick" aria-hidden>
-                        {selection.picked.some((row) => row.id === m.id)
-                          ? "✓"
-                          : ""}
-                      </span>
-                    ) : (
-                      <Avatar
-                        sender={m.folder === "SENT" ? m.recipients : m.sender}
-                      />
-                    )}
-                    <div>
-                      {unified && (
-                        <small className="feed-address">
-                          {
-                            me.accounts.find((box) => box.id === m.account)
-                              ?.login
-                          }
-                        </small>
+                rows
+                  .slice(
+                    Math.max(0, start - standalone.length),
+                    Math.max(0, start + pageSize - standalone.length),
+                  )
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      className={
+                        "letter " +
+                        (m === head && !tool && !selection.picked
+                          ? "active"
+                          : "")
+                      }
+                      aria-pressed={selection.picked?.some(
+                        (row) => row.id === m.id,
                       )}
-                      <div className="sender">
-                        <b>
-                          {m.folder === "SENT"
-                            ? `Кому: ${m.recipients}`
-                            : m.sender}
-                        </b>
-                        {(
-                          selection.picked
-                            ? !!m.unread
-                            : grouped
-                                .get(threadKey(m))!
-                                .some(
-                                  (t) =>
-                                    t.folder === m.folder &&
-                                    t.local_folder === m.local_folder &&
-                                    t.unread,
-                                )
-                        ) ? (
-                          <i aria-label="Новое" />
-                        ) : null}
-                        <small>
-                          {m.received
-                            ? new Date(m.received * 1000).toLocaleTimeString(
-                                "ru",
-                                { hour: "2-digit", minute: "2-digit" },
-                              )
+                      onClick={() =>
+                        selection.picked ? selection.toggle(m) : open(m.id)
+                      }
+                    >
+                      {m === head && !tool && !selection.picked && (
+                        <motion.i
+                          className="selected-letter"
+                          layoutId="current-letter"
+                          transition={{
+                            type: "spring",
+                            stiffness: 385,
+                            damping: 36,
+                          }}
+                        />
+                      )}
+                      {selection.picked ? (
+                        <span className="pick" aria-hidden>
+                          {selection.picked.some((row) => row.id === m.id)
+                            ? "✓"
                             : ""}
-                        </small>
-                      </div>
-                      <strong>{m.subject || "Без темы"}</strong>
-                      <span className="mail-snippet">
-                        {m.analysis.summary || m.body}
-                      </span>
-                      <div className="tags">
-                        {m.rule_category && (
-                          <small title={`Правило №${m.rule_position}`}>
-                            {m.rule_category}
+                        </span>
+                      ) : (
+                        <Avatar
+                          sender={m.folder === "SENT" ? m.recipients : m.sender}
+                        />
+                      )}
+                      <div>
+                        {unified && (
+                          <small className="feed-address">
+                            {
+                              me.accounts.find((box) => box.id === m.account)
+                                ?.login
+                            }
                           </small>
                         )}
-                        {grouped.get(threadKey(m))!.length > 1 && (
-                          <small className="thread-count">
-                            Переписка · {grouped.get(threadKey(m))!.length}
+                        <div className="sender">
+                          <b>
+                            {m.folder === "SENT"
+                              ? `Кому: ${m.recipients}`
+                              : m.sender}
+                          </b>
+                          {(
+                            selection.picked
+                              ? !!m.unread
+                              : grouped
+                                  .get(threadKey(m))!
+                                  .some(
+                                    (t) =>
+                                      t.folder === m.folder &&
+                                      t.local_folder === m.local_folder &&
+                                      t.unread,
+                                  )
+                          ) ? (
+                            <i aria-label="Новое" />
+                          ) : null}
+                          <small>
+                            {m.received
+                              ? new Date(m.received * 1000).toLocaleTimeString(
+                                  "ru",
+                                  { hour: "2-digit", minute: "2-digit" },
+                                )
+                              : ""}
                           </small>
-                        )}
-                        {m.analysis.reply && <small>Ждёт ответа</small>}
-                        {m.analysis.waiting && <small>Жду ответа</small>}
-                        {!!m.analysis.promises?.length && (
-                          <small>Возможное обещание</small>
-                        )}
-                        {m.task === "принято" && <small>В работе</small>}
-                        {m.draft && <FilePenLine />}
-                        {!!m.files.length && <Paperclip />}
+                        </div>
+                        <strong>{m.subject || "Без темы"}</strong>
+                        <span className="mail-snippet">
+                          {m.analysis.summary || m.body}
+                        </span>
+                        <div className="tags">
+                          {m.rule_category && (
+                            <small title={`Правило №${m.rule_position}`}>
+                              {m.rule_category}
+                            </small>
+                          )}
+                          {grouped.get(threadKey(m))!.length > 1 && (
+                            <small className="thread-count">
+                              Переписка · {grouped.get(threadKey(m))!.length}
+                            </small>
+                          )}
+                          {m.analysis.reply && <small>Ждёт ответа</small>}
+                          {m.analysis.waiting && <small>Жду ответа</small>}
+                          {!!m.analysis.promises?.length && (
+                            <small>Возможное обещание</small>
+                          )}
+                          {m.task === "принято" && <small>В работе</small>}
+                          {m.draft && <FilePenLine />}
+                          {!!m.files.length && <Paperclip />}
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))
+                    </button>
+                  ))
               ) : standalone.length ? null : (
                 <div className="empty">
                   <Inbox />
@@ -1755,6 +1800,48 @@ function Workspace({
                 </div>
               )}
             </div>
+            {pageCount > 1 && (
+              <div
+                className="mail-pages"
+                role="group"
+                aria-label="Страницы списка"
+              >
+                <button
+                  aria-label="Предыдущая страница писем"
+                  disabled={!pageIndex}
+                  onClick={() => turnPage(pageIndex - 1)}
+                >
+                  <ChevronLeft />
+                </button>
+                <form
+                  key={`${tab}:${q}:${pageIndex}`}
+                  onSubmit={(e) => {
+                    const { page } = fields(e);
+                    turnPage(Number(page) - 1);
+                  }}
+                >
+                  <input
+                    aria-label="Страница писем"
+                    title="Введите номер и нажмите Enter"
+                    name="page"
+                    type="number"
+                    min={1}
+                    max={pageCount}
+                    required
+                    defaultValue={pageIndex + 1}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <small aria-live="polite">из {pageCount}</small>
+                </form>
+                <button
+                  aria-label="Следующая страница писем"
+                  disabled={pageIndex + 1 >= pageCount}
+                  onClick={() => turnPage(pageIndex + 1)}
+                >
+                  <ChevronRight />
+                </button>
+              </div>
+            )}
             {a.host && !unified && (
               <div className="sync">
                 <small role="status">

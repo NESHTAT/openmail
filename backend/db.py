@@ -4,6 +4,7 @@ from sqlalchemy import (
     JSON,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     MetaData,
     Table,
     UniqueConstraint,
@@ -24,6 +25,7 @@ if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def enable_fk(db, _):
         db.execute("PRAGMA foreign_keys=ON")
+        db.create_function("om_fold", 1, str.casefold, deterministic=True)
 
 
 schema = MetaData()
@@ -136,6 +138,8 @@ messages = Table(
     C("draft", T),
     UniqueConstraint("account", "folder", "epoch", "uid"),
 )
+
+Index("ix_mail_order", messages.c.account, messages.c.received.desc(), messages.c.id)
 
 # Keep the provider's folder and flags intact for synchronization and MIME retrieval.
 visible_folder = case(

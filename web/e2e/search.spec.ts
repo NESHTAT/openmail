@@ -22,6 +22,42 @@ test("Быстрый поиск: команды, контакты, файлы и
   ).toBeTruthy();
   try {
     expect((await post("accounts", { demo: true })).ok()).toBeTruthy();
+    await test.step("Страницы списка и поиск за пределами первой сотни", async () => {
+      await page.route("**/api/mail/*", async (route) => {
+        const [row] = await (await route.fetch()).json();
+        await route.fulfill({
+          json: Array.from({ length: 205 }, (_, i) => ({
+            ...row,
+            id: `mail-${i}`,
+            thread: `thread-${i}`,
+            subject: `Запись ${i + 1}`,
+          })),
+        });
+      });
+      await page.goto(origin + "/app");
+      const rows = page.locator(".letters .letter");
+      const next = page.getByRole("button", {
+        name: "Следующая страница писем",
+      });
+      await expect(rows).toHaveCount(100);
+      await next.click();
+      await expect(rows.first()).toContainText("Запись 101");
+      await next.click();
+      await expect(rows).toHaveCount(5);
+      await expect(next).toBeDisabled();
+      const jump = page.getByLabel("Страница писем", { exact: true });
+      await jump.fill("1");
+      await jump.press("Enter");
+      await expect(rows.first()).toContainText("Запись 1");
+      const search = page.getByLabel("Поиск по почте", { exact: true });
+      await search.fill("Запись 203");
+      await expect(rows).toHaveCount(1);
+      await expect(page.locator(".reader h2").first()).toHaveText("Запись 203");
+      await search.clear();
+      await expect(rows).toHaveCount(100);
+      await expect(jump).toHaveValue("1");
+      await page.unroute("**/api/mail/*");
+    });
     await page.goto(origin + "/app");
     await test.step("Оформление: пример, сохранение и сброс", async () => {
       const click = (name: string) =>

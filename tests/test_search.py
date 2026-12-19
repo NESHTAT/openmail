@@ -70,6 +70,8 @@ def test_search_sources_dates_and_isolation(register, monkeypatch):
         return result.json()["sources"]
 
     query = "Найди счета за март 2026 больше 50 000 рублей"
+    assert [r["part"] for r in ask("Поиск", filters=dict(text="бАЛАНС"))] == [1]
+    assert len(ask("Поиск", filters=dict(text="дОгОвОр", kind="mail"))) == 3
     hits = ask(query)
     assert len(hits) == 1 and hits[0]["id"] == first["id"] and hits[0]["part"] == 0
     assert "50\u00a0000,01" in hits[0]["text"]
