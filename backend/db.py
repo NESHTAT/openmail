@@ -149,6 +149,8 @@ letters = Table(
     C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True),
     C("content", JSON, nullable=False),
     C("delivery", T),
+    C("scheduled_at", I, index=True),
+    C("scheduled_route", T),
     C("files", JSON, nullable=False),
     C("revision", I, nullable=False),
     C("updated", I, nullable=False),

@@ -544,7 +544,7 @@ def export(u=Depends(user)):
         for box in data:
             box["projects"] = project_list(c, box["id"])
             box["letters"] = [
-                dict(r)
+                {key: value for key, value in r.items() if key != "scheduled_route"}
                 for r in c.execute(select(letters).where(letters.c.account == box["id"])).mappings()
             ]
             box["events"] = [dict(r) for r in c.execute(calendar_rows(u.id, box["id"])).mappings()]

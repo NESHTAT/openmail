@@ -21,6 +21,7 @@ import type { Message } from "./main";
 import "./compose.css";
 
 export const deliveryLabels = {
+  scheduled: "Запланировано",
   sending: "Отправка начата · результат пока неизвестен",
   failed: "Не отправлено · можно повторить",
   unknown: "Статус неизвестен · проверьте у провайдера",
@@ -29,6 +30,8 @@ export const deliveryLabels = {
 };
 type Delivery = keyof typeof deliveryLabels;
 type Summary = {
+  revision: number;
+  scheduled_at?: number | null;
   id: string;
   subject: string;
   updated: number;
@@ -44,6 +47,7 @@ type Content = {
   html: string;
 };
 type Draft = {
+  scheduled_at?: number | null;
   delivery?: Delivery | null;
   id: string;
   revision: number;
@@ -209,6 +213,41 @@ function Receipt({
   close: () => void;
 }) {
   const [error, warn] = useState("");
+  const [busy, lock] = useState(false);
+  const [clock, tick] = useState(() => Date.now());
+  const queued = status === "scheduled";
+  const current = useLetters(account).data?.find((r) => r.id === draft.id);
+  const changed =
+    current &&
+    (current.revision > draft.revision ||
+      (status === "sending" && current.delivery !== status));
+  const due = (draft.scheduled_at ?? 0) * 1000;
+  const seconds = Math.max(0, Math.ceil((due - clock) / 1000));
+  useEffect(() => {
+    if (!queued || changed) return;
+    const timer = setInterval(() => {
+      tick(Date.now());
+      if (Date.now() >= due)
+        void client.invalidateQueries(
+          { queryKey: ["letters", account], refetchType: "active" },
+          { cancelRefetch: false },
+        );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [queued, changed, due, account]);
+  async function cancelDelivery() {
+    lock(true);
+    try {
+      await api(`${path(account)}/${draft.id}/cancel`, {
+        revision: draft.revision,
+      });
+      void client.invalidateQueries({ queryKey: ["letters", account] });
+      close();
+    } catch (e) {
+      warn(failure(e));
+      lock(false);
+    }
+  }
   async function remove() {
     if (!confirm("Удалить локальную копию? Это не отменит отправку.")) return;
     try {
@@ -230,8 +269,38 @@ function Receipt({
           Закрыть
         </button>
       </header>
-      <strong role="status">{deliveryLabels[status]}</strong>
-      {(status === "sending" || status === "unknown") && (
+      <strong role="status">
+        {changed
+          ? current.delivery
+            ? deliveryLabels[current.delivery]
+            : "Возвращено в черновики"
+          : deliveryLabels[status]}
+      </strong>
+      {queued && !changed && (
+        <div className="schedule-box">
+          <b>{new Date(due).toLocaleString("ru")}</b>
+          <p>
+            {seconds === 0
+              ? "Ожидает обработки"
+              : seconds <= 60
+                ? `До отправки: ${seconds} с`
+                : "Можно отменить до начала отправки."}
+          </p>
+          <button className="primary" disabled={busy} onClick={cancelDelivery}>
+            Отменить отправку
+          </button>
+          <small>Письмо вернётся в «Черновики».</small>
+        </div>
+      )}
+      {changed && (
+        <p>
+          Статус изменился. Откройте письмо заново для просмотра актуальной
+          версии.
+        </p>
+      )}
+      {["sending", "unknown"].includes(
+        changed ? (current.delivery ?? "") : status,
+      ) && (
         <p>
           Не отправляйте письмо повторно, пока не проверите результат.
           Автоматического повтора нет.
@@ -242,7 +311,7 @@ function Receipt({
         className="letter-body"
         dangerouslySetInnerHTML={{ __html: clean(draft.content.html) }}
       />
-      {status !== "sending" && (
+      {!changed && !queued && status !== "sending" && (
         <button onClick={remove}>Удалить локальную копию</button>
       )}
       {error && <p role="alert">{error}</p>}
@@ -282,6 +351,13 @@ function Editor({
   const confirmation = useRef<HTMLDialogElement>(null);
   const [receipt, setReceipt] = useState<Draft>();
   const [checking, check] = useState<Draft>();
+  const [later, plan] = useState(false);
+  const [when, setWhen] = useState("");
+  const date = new Date(when);
+  const validTime =
+    Number.isFinite(date.getTime()) &&
+    date.getTime() >= Date.now() + 15000 &&
+    date.getTime() <= Date.now() + 365 * 86400000;
   const demo = smtp === "demo";
   const linkDialog = useRef<HTMLDialogElement>(null);
   const linkRange = useRef<Range | null>(null);
@@ -446,6 +522,8 @@ function Editor({
       }
       const { id, revision } = saved.current;
       if (action === "review") {
+        plan(false);
+        setWhen("");
         check(saved.current);
         confirmation.current!.showModal();
         return;
@@ -469,17 +547,36 @@ function Editor({
     }
   }
   async function send() {
-    if (!checking || busy || checking !== current.current) return;
+    if (
+      !checking ||
+      busy ||
+      checking !== current.current ||
+      (later && !validTime)
+    )
+      return;
     confirmation.current!.close();
     lock(true);
-    tell(demo ? "Демонстрация…" : "Передаю письмо…");
+    tell(demo ? "Демонстрация…" : "Ставлю в очередь…");
     try {
-      const { delivery } = await api(`${base}${checking.id}/send`, {
-        revision: checking.revision,
-        confirmed: true,
-        smtp,
-      });
-      const result = { ...checking, revision: checking.revision + 1, delivery };
+      const { delivery, scheduled_at } = await api(
+        `${base}${checking.id}/send`,
+        {
+          revision: checking.revision,
+          confirmed: true,
+          smtp,
+          ...(later
+            ? { scheduled_at: date.getTime() / 1000 }
+            : demo
+              ? {}
+              : { grace: true }),
+        },
+      );
+      const result = {
+        ...checking,
+        revision: checking.revision + 1,
+        delivery,
+        scheduled_at,
+      };
       current.current = saved.current = result;
       if (delivery === "failed") {
         tell("Не отправлено");
@@ -851,12 +948,63 @@ function Editor({
             : `От: ${login} · ${smtp}`}
         </p>
         {checking && <Details draft={checking} />}
+        <div className="schedule-box">
+          <label>
+            Когда отправить
+            <select
+              value={later ? "later" : "now"}
+              onChange={(e) => plan(e.target.value === "later")}
+            >
+              <option value="now">
+                {demo ? "Проверить сейчас" : "Через 15 секунд"}
+              </option>
+              <option value="later">По расписанию</option>
+            </select>
+          </label>
+          {later && (
+            <>
+              <label>
+                Дата и время
+                <input
+                  type="datetime-local"
+                  value={when}
+                  onChange={(e) => setWhen(e.target.value)}
+                />
+              </label>
+              <small>
+                {validTime
+                  ? date.toLocaleString("ru", {
+                      dateStyle: "long",
+                      timeStyle: "long",
+                    })
+                  : "Выберите время от 15 секунд до года вперёд."}
+              </small>
+              <small>
+                На компьютере оставьте OpenMail запущенным. При задержке более
+                15 минут письмо не уйдёт.
+              </small>
+            </>
+          )}
+          {!demo && (
+            <small>До начала отправки можно отменить в «Исходящих».</small>
+          )}
+        </div>
         <div className="letter-buttons">
           <button autoFocus onClick={() => confirmation.current!.close()}>
             Отмена
           </button>
-          <button className="primary" disabled={busy} onClick={send}>
-            {demo ? "Проверить без отправки" : "Подтвердить отправку"}
+          <button
+            className="primary"
+            disabled={busy || (later && !validTime)}
+            onClick={send}
+          >
+            {later
+              ? demo
+                ? "Запланировать проверку"
+                : "Запланировать отправку"
+              : demo
+                ? "Проверить без отправки"
+                : "Подтвердить отправку"}
           </button>
         </div>
       </dialog>

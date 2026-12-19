@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import re
 import secrets
 from email import policy
@@ -259,6 +260,7 @@ def listing(box: str, u=Depends(user)):
                 letters.c.id,
                 letters.c.content["subject"].as_string().label("subject"),
                 letters.c.updated,
+                letters.c.scheduled_at,
                 letters.c.revision,
                 case((interrupted(), "unknown"), else_=letters.c.delivery).label("delivery"),
             )
@@ -283,6 +285,7 @@ def load(box, uid, owner):
 @router.get("/{box}/{uid}")
 def read(box: str, uid: str, u=Depends(user)):
     row = load(box, uid, u.id)
+    row.pop("scheduled_route", None)
     if row["delivery"] == "sending" and row["updated"] < now() - 1800:
         row["delivery"] = "unknown"
     return row
@@ -328,6 +331,7 @@ def delete(box: str, uid: str, revision: int, u=Depends(user)):
                 scope(box, u.id),
                 letters.c.id == uid,
                 letters.c.revision == revision,
+                letters.c.delivery.is_distinct_from("scheduled"),
                 letters.c.delivery.is_distinct_from("sending") | interrupted(),
             )
         ).rowcount:
@@ -406,6 +410,45 @@ class Confirmation(BaseModel, extra="forbid"):
     revision: int = Field(ge=1, lt=2**63 - 1, strict=True)
     confirmed: StrictBool
     smtp: str
+    scheduled_at: int | None = Field(default=None, ge=1, lt=2**53, strict=True)
+    grace: StrictBool = False
+
+
+def route_key(account):
+    # Bind the job to this exact SMTP configuration, including encrypted credentials.
+    config = [
+        server(account),
+        account.smtp_login or account.login,
+        account.smtp_secret or account.secret,
+    ]
+    return hashlib.sha256(json.dumps(config).encode()).hexdigest()
+
+
+class Cancel(BaseModel, extra="forbid"):
+    revision: int = Field(ge=1, lt=2**63 - 1, strict=True)
+
+
+@router.post("/{box}/{uid}/cancel")
+def cancel(box: str, uid: str, b: Cancel, u=Depends(user)):
+    with engine.begin() as db:
+        if not db.execute(
+            letters.update()
+            .where(
+                scope(box, u.id),
+                letters.c.id == uid,
+                letters.c.revision == b.revision,
+                letters.c.delivery == "scheduled",
+            )
+            .values(
+                delivery=None,
+                scheduled_at=None,
+                scheduled_route=None,
+                updated=now(),
+                revision=b.revision + 1,
+            )
+        ).rowcount:
+            raise HTTPException(409, "Отменить не удалось. Проверьте статус в «Исходящих».")
+    return {"revision": b.revision + 1}
 
 
 @router.post("/{box}/{uid}/send")
@@ -424,6 +467,14 @@ def send(box: str, uid: str, b: Confirmation, request: Request, u=Depends(user))
     args = envelope(
         render(row), "demo@example.org" if host == "demo" else account.smtp_sender or account.login
     )
+    stamp = now()
+    due = b.scheduled_at
+    if b.grace:
+        if due is not None:
+            raise HTTPException(422, "Выберите один режим отправки.")
+        due = stamp + 15
+    if due is not None and not stamp + 15 <= due <= stamp + 365 * 86400:
+        raise HTTPException(422, "Выберите время от 15 секунд до года вперёд.")
     throttle(request, u.email, "submit")
     # Commit the claim before opening a socket. Even a crash must not replay DATA.
     version = b.revision + 1
@@ -436,15 +487,25 @@ def send(box: str, uid: str, b: Confirmation, request: Request, u=Depends(user))
                 letters.c.revision == b.revision,
                 letters.c.delivery.is_(None) | (letters.c.delivery == "failed"),
             )
-            .values(delivery="sending", revision=version, updated=now())
+            .values(
+                delivery="scheduled" if due else "sending",
+                revision=version,
+                updated=stamp,
+                scheduled_at=due,
+                scheduled_route=route_key(account) if due else None,
+            )
         ).rowcount:
             raise HTTPException(409, "Письмо уже обрабатывается или изменилось.")
-    status = submit(host, account, *args)
+    if due:
+        return {"delivery": "scheduled", "scheduled_at": due}
+    return complete(uid, version, submit(host, account, *args))
+
+
+def complete(uid, version, status):
     with engine.begin() as db:
         db.execute(
             letters.update()
             .where(
-                scope(box, u.id),
                 letters.c.id == uid,
                 letters.c.revision == version,
                 letters.c.delivery == "sending",
@@ -452,3 +513,61 @@ def send(box: str, uid: str, b: Confirmation, request: Request, u=Depends(user))
             .values(delivery=status, updated=now())
         )
     return {"delivery": status}
+
+
+def dispatch_due():
+    """Claim one job atomically. A committed claim is never retried, even after a crash."""
+    stamp = now()
+    with engine.begin() as db:
+        row = (
+            db.execute(
+                select(letters)
+                .where(letters.c.delivery == "scheduled", letters.c.scheduled_at <= stamp)
+                .order_by(letters.c.scheduled_at, letters.c.id)
+                .limit(1)
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return False
+        account = db.execute(
+            select(accounts).where(accounts.c.id == row["account"]).with_for_update()
+        ).first()
+        if account is None:
+            return False
+        version = row["revision"] + 1
+        host = server(account)
+        valid = (
+            host
+            and route_key(account) == row["scheduled_route"]
+            and stamp - row["scheduled_at"] <= 900
+        )
+        if not db.execute(
+            letters.update()
+            .where(
+                letters.c.id == row["id"],
+                letters.c.revision == row["revision"],
+                letters.c.delivery == "scheduled",
+            )
+            .values(
+                delivery="sending" if valid else "failed",
+                revision=version,
+                updated=stamp,
+                scheduled_at=None,
+                scheduled_route=None,
+            )
+        ).rowcount:
+            return False
+    if valid:
+        try:
+            args = envelope(
+                render(row),
+                "demo@example.org" if host == "demo" else account.smtp_sender or account.login,
+            )
+        except Exception:
+            status = "failed"
+        else:
+            status = submit(host, account, *args)
+        complete(row["id"], version, status)
+    return True

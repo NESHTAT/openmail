@@ -147,3 +147,27 @@ dialog.composer {
   border-left: 2px solid var(--line);
   color: var(--soft);
 }
+.composer .schedule-box {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.composer .schedule-box label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.composer .schedule-box :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  box-sizing: border-box;
+}
+.composer .schedule-box small {
+  line-height: 1.5;
+  color: var(--soft);
+}
