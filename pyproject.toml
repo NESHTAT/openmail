@@ -1,6 +1,6 @@
 [project]
 name = "openmail"
-version = "0.1.0a26"
+version = "0.1.0a27"
 requires-python = ">=3.12,<3.13"
 dependencies = [
  "fastapi>=0.115,<1",

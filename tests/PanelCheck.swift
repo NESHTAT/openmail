@@ -69,6 +69,13 @@ func checkPanel(_ app: OpenMail) async {
     app.web.reload()
     try await Task.sleep(for: .milliseconds(600))
     try await expectPage("window.openMailPanel?.('',true)?.recent.length > 0")
+    try await run(
+      """
+      window.addEventListener('openmail-resume', () => { window.wakeReceived = true }, {once:true});
+      return true;
+      """)
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+    try await expectPage("window.wakeReceived === true")
     try await expectPage("window.openMailPanel().recent.length === 0")
     try await run(
       """
