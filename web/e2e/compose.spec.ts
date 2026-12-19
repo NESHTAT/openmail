@@ -126,6 +126,31 @@ test("Новое письмо: форматирование, вложение, �
     await click("Отмена");
     await expect(dialog.getByLabel("Кому")).toHaveValue("anna@example.org");
     await click("Проверить отправку");
+    await confirmation.getByLabel("Когда отправить").selectOption("later");
+    await expect(
+      confirmation.getByText("Запланировать проверку"),
+    ).toBeDisabled();
+    const tomorrow = new Date(Date.now() + 86400000);
+    await confirmation
+      .getByLabel("Дата и время")
+      .fill(
+        new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000)
+          .toISOString()
+          .slice(0, 16),
+      );
+    await click("Запланировать проверку");
+    await expect(dialog.getByRole("status")).toContainText("Запланировано");
+    await click("Закрыть");
+    await click("Исходящие");
+    await page.locator(".letters").getByText("Новая версия").click();
+    await click("Отменить отправку");
+    await click("Черновики");
+    await page.locator(".letters").getByText("Новая версия").click();
+    await expect(dialog.getByLabel("Скрытая копия")).toHaveValue(
+      "private@example.org",
+    );
+    await expect(dialog).toContainText("План.txt");
+    await click("Проверить отправку");
     await click("Проверить без отправки");
     await expect(dialog.getByRole("status")).toContainText(
       "Демо · без отправки",

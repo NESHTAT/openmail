@@ -9,7 +9,7 @@ from email.parser import BytesParser
 
 import pytest
 
-from backend import delivery
+from backend import compose, delivery
 from backend.db import accounts, engine
 
 
@@ -105,11 +105,18 @@ def test_smtp_tls_loopback(register, monkeypatch, mail_tls):
         sink.timeout = 5
         worker = threading.Thread(target=sink.handle_request, daemon=True)
         worker.start()
+        clock = compose.now()
+        monkeypatch.setattr(compose, "now", lambda: clock)
         result = c.post(
-            f"{base}/{uid}/send", json=dict(confirmed=True, revision=1, smtp="smtp.example.org")
+            f"{base}/{uid}/send",
+            json=dict(confirmed=True, revision=1, smtp="smtp.example.org", grace=True),
         )
+        assert result.json() == {"delivery": "scheduled", "scheduled_at": clock + 15}
+        assert not compose.dispatch_due()
+        clock += 15
+        assert compose.dispatch_due()
         worker.join(timeout=6)
-    assert result.json() == {"delivery": "accepted"}
+    assert c.get(f"{base}/{uid}").json()["delivery"] == "accepted"
     assert b"friend@example.org" not in b"".join(captured)
     msg = BytesParser(policy=policy.default).parsebytes(b"".join(captured))
     assert msg.get_body(("plain",)).get_content().strip() == "Тест"
@@ -172,6 +179,64 @@ def submission(register, monkeypatch):
 
     monkeypatch.setattr(delivery.smtplib, "SMTP_SSL", Fake)
     return c, other, path, dict(revision=1, confirmed=True, smtp="smtp.yandex.ru"), Fake, calls
+
+
+def test_scheduled_cancellation_and_revisions(submission, monkeypatch):
+    c, other, path, body, _, calls = submission
+    clock = 1_900_000_000
+    monkeypatch.setattr(compose, "now", lambda: clock)
+    for due in (clock - 1, clock + 14, clock + 366 * 86400):
+        assert c.post(path + "/send", json=body | dict(scheduled_at=due)).status_code == 422
+    assert c.post(path + "/send", json=body | dict(grace=True)).json() == dict(
+        delivery="scheduled", scheduled_at=clock + 15
+    )
+    assert c.post(path + "/delete?revision=2").status_code == 409
+    assert c.post(path, json=dict(revision=2, content=dict(html="changed"))).status_code == 409
+    assert c.post(path + "/send", json=body | dict(revision=2)).status_code == 409
+    assert other.post(path + "/cancel", json=dict(revision=2)).status_code == 409
+    assert c.post(path + "/cancel", json=dict(revision=1)).status_code == 409
+    clock += 14
+    assert not compose.dispatch_due()
+    assert c.post(path + "/cancel", json=dict(revision=2)).json() == {"revision": 3}
+    clock += 2
+    assert not compose.dispatch_due() and not calls
+    draft = c.get(path).json()
+    assert draft["delivery"] is None and draft["scheduled_at"] is None
+    assert draft["files"][0]["data"] == "YWJj"
+
+
+@pytest.mark.parametrize("scenario", ["accepted", "unknown", "expired", "changed"])
+def test_dispatch_due_once(submission, monkeypatch, scenario):
+    c, _, path, body, fake, calls = submission
+    clock = 1_900_000_000
+    monkeypatch.setattr(compose, "now", lambda: clock)
+    due = clock + 3600
+    assert c.post(path + "/send", json=body | dict(scheduled_at=due)).is_success
+    clock = due - 1
+    assert not compose.dispatch_due() and not calls
+    clock = due
+    if scenario == "expired":
+        clock += 901
+    if scenario == "changed":
+        with engine.begin() as db:
+            db.execute(accounts.update().values(login="other@example.org"))
+    fake.disconnect = scenario == "unknown"
+    original = compose.submit
+
+    def submit(*args):
+        assert not compose.dispatch_due()
+        assert c.post(path + "/cancel", json={"revision": 2}).status_code == 409
+        return original(*args)
+
+    monkeypatch.setattr(compose, "submit", submit)
+    assert compose.dispatch_due()
+    assert not compose.dispatch_due()
+    row = c.get(path).json()
+    if scenario in ("changed", "expired"):
+        assert row["delivery"] == "failed" and not calls
+    else:
+        assert row["delivery"] == scenario and calls.count("connect") == 1
+        assert c.post(path + "/send", json=body | dict(revision=row["revision"])).status_code == 409
 
 
 def test_confirmation_scope_and_envelope(submission):

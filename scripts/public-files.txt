@@ -73,6 +73,7 @@ migrations/versions/017ac20ac126_letters.py
 migrations/versions/83db1e521bac_delivery.py
 migrations/versions/04c09f629aed_ews_smtp.py
 migrations/versions/57abc1f42e04_local_actions.py
+migrations/versions/71e8a12bc013_schedule.py
 migrations/versions/2fd64199c770_mail_oauth.py
 migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py

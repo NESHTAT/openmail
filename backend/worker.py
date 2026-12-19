@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -296,7 +297,21 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
     return any((epoch, i) not in known and i not in fresh for i in flags)
 
 
+def outbox():
+    from .compose import dispatch_due
+
+    while True:
+        try:
+            if not dispatch_due():
+                time.sleep(1)
+        except Exception:
+            print('{"event":"outbox_unavailable"}', flush=True)
+            time.sleep(5)
+
+
 def run(heartbeat=False):
+    # A slow mailbox sync must not block cancellation or scheduled delivery.
+    threading.Thread(target=outbox, name="outbox", daemon=True).start()
     while True:
         try:
             worked = tick()

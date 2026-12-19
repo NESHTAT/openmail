@@ -1608,7 +1608,10 @@ function Workspace({
                     {row.delivery
                       ? deliveryLabels[row.delivery]
                       : "Новое письмо"}{" "}
-                    · {new Date(row.updated * 1000).toLocaleString("ru")}
+                    ·{" "}
+                    {new Date(
+                      (row.scheduled_at ?? row.updated) * 1000,
+                    ).toLocaleString("ru")}
                   </small>
                 </button>
               ))}
