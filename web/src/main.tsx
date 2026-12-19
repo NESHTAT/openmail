@@ -2472,21 +2472,50 @@ function Cabinet({ me, updated }: { me: Me; updated: number }) {
 function NetworkStatus({ connected }: { connected: boolean }) {
   const offline = useOffline();
   const previous = useRef(offline);
+  const [wake, setWake] = useState(0);
+  const handled = useRef(0);
+  const lastCheck = useRef(0);
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!connected || offline) return;
+    let timer: number;
+    function resume() {
+      window.clearTimeout(timer);
+      // Give the network adapter time to come back before requesting a sync.
+      timer = window.setTimeout(() => {
+        if (navigator.onLine && Date.now() - lastCheck.current >= 30000)
+          setWake((n) => n + 1);
+      }, 1500);
+    }
+    window.addEventListener("openmail-resume", resume);
+    return () => {
+      window.removeEventListener("openmail-resume", resume);
+      window.clearTimeout(timer);
+    };
+  }, [connected, offline]);
   useEffect(() => {
     const restored = previous.current && !offline;
     previous.current = offline;
-    if (!restored || !connected) return;
+    const resumed = handled.current !== wake;
+    handled.current = wake;
+    if ((!restored && !resumed) || !connected || offline) return;
+    lastCheck.current = Date.now();
     const controller = new AbortController();
     let timer: number;
-    setNotice("Сеть появилась. Проверяю ящики…");
+    setNotice(
+      restored
+        ? "Сеть появилась. Проверяю ящики…"
+        : "Проверяю ящики после сна…",
+    );
     api("reconnect", {}, controller.signal)
       .then(({ queued }) => {
         if (controller.signal.aborted) return;
         setNotice(
           queued
-            ? "Сеть появилась. Почта в очереди на обновление."
-            : "Сеть появилась.",
+            ? "Почта в очереди на обновление."
+            : restored
+              ? "Сеть появилась."
+              : "",
         );
         void client.invalidateQueries({ queryKey: ["me"] });
       })
@@ -2505,7 +2534,7 @@ function NetworkStatus({ connected }: { connected: boolean }) {
       window.clearTimeout(timer);
       setNotice("");
     };
-  }, [offline, connected]);
+  }, [offline, connected, wake]);
   if (!offline && !notice) return null;
   return (
     <div className="network-status" role="status">

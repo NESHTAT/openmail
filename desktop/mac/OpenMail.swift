@@ -40,6 +40,8 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     configureMenu()
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(resumed(_:)), name: NSWorkspace.didWakeNotification, object: nil)
     window.title = "OpenMail"
     window.minSize = NSSize(width: 720, height: 500)
     window.isReleasedWhenClosed = false
@@ -312,6 +314,11 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
         "window.openMailPanel?.(action)", arguments: ["action": action],
         in: nil, in: .page, completionHandler: nil)
     }
+  }
+
+  @objc func resumed(_ notification: Notification) {
+    guard ready, !stopping, let url = web.url, local(url) else { return }
+    web.evaluateJavaScript("window.dispatchEvent(new Event('openmail-resume'))", completionHandler: nil)
   }
 
   func local(_ url: URL) -> Bool {

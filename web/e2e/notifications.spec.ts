@@ -63,11 +63,18 @@ test("Уведомления: выбор ящика, приватность и �
     });
     await expect(page.locator(".shell")).toBeVisible();
     await page.evaluate(() => {
+      window.dispatchEvent(new Event("openmail-resume"));
+      window.dispatchEvent(new Event("openmail-resume"));
+    });
+    await expect(page.locator(".network-status")).toContainText("в очереди");
+    expect(reconnects).toBe(1);
+    await page.evaluate(() => {
       Object.defineProperty(navigator, "onLine", {
         value: false,
         configurable: true,
       });
       window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("openmail-resume"));
     });
     await expect(page.locator(".network-status")).toContainText("Без сети");
     await page.evaluate(() => {
@@ -79,7 +86,7 @@ test("Уведомления: выбор ящика, приватность и �
       window.dispatchEvent(new Event("online"));
     });
     await expect(page.locator(".network-status")).toContainText("в очереди");
-    expect(reconnects).toBe(1);
+    expect(reconnects).toBe(2);
     await page.getByRole("button", { name: "Настройки", exact: true }).click();
     await page.getByRole("button", { name: "Почта", exact: true }).click();
     const toggle = page.getByRole("button", {

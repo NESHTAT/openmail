@@ -1,14 +1,14 @@
-**Частичные обновления на сервере.** Теперь и в серверной версии с PostgreSQL при небольших изменениях загружаются только затронутые письма и цепочки. На компьютере проверено восстановление тестовой базы объёмом более 2 ГиБ.
+**Проверка почты после сна.** При пробуждении компьютера настольное приложение запрашивает обновление подключённых ящиков. Если сети пока нет, проверка начнётся после восстановления связи. Повторные сигналы пробуждения объединяются.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Большие ящики](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.26/docs/GUIDE.md#большие-ящики)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Работа без сети](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.27/docs/GUIDE.md#работа-без-сети)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.26/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.26/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.26/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.27/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.27/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.27/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
@@ -25,4 +25,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.26) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.26/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.27) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.27/docs/QUALIFICATION.md)

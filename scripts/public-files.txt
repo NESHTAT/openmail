@@ -100,6 +100,7 @@ scripts/build_mac.py
 scripts/build_window.py
 scripts/check-fast.sh
 scripts/benchmark_mail.py
+scripts/soak.py
 scripts/check_panel.py
 scripts/check_upgrade.py
 scripts/check_parser.py
@@ -156,6 +157,7 @@ tests/test_templates.py
 uv.lock
 web/art/postmaster.mjs
 web/e2e/access.spec.ts
+web/soak.mjs
 web/e2e/calendar.spec.ts
 web/e2e/compose.spec.ts
 web/e2e/chat-consent.spec.ts
