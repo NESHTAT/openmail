@@ -1,16 +1,16 @@
-"""SQLite mailbox change log, schema version 1."""
+"""Bounded mailbox change log."""
 
 import sqlalchemy as sa
 
 
-def create_log(metadata):
+def create_log(metadata, seq_type=sa.Integer):
     return sa.Table(
         "mail_log",
         metadata,
         sa.Column(
             "account", sa.Text, sa.ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
         ),
-        sa.Column("seq", sa.Integer, primary_key=True),
+        sa.Column("seq", seq_type, primary_key=True),
         sa.Column("mid", sa.Text),
         sa.Column("thread", sa.Text),
     )

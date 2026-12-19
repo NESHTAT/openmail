@@ -211,3 +211,13 @@ if engine.dialect.name == "sqlite":
 
     mail_log = create_log(schema)
     event.listen(schema, "after_create", register_log)
+elif engine.dialect.name == "postgresql":
+    from .mail_log import create_log
+
+    mail_log = create_log(schema, I)
+    mail_clock = Table(
+        "mail_clock",
+        schema,
+        C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True),
+        C("seq", I, nullable=False),
+    )
