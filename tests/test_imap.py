@@ -1,6 +1,7 @@
 import socket
 import socketserver
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from time import perf_counter
 
@@ -21,6 +22,8 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
             if cmd == b"CAPABILITY":
                 reply = b"* CAPABILITY IMAP4rev1\r\n"
             elif cmd.startswith(b"LOGIN "):
+                if "barrier" in state:
+                    state["barrier"].wait(timeout=8)
                 if state.get("expired"):
                     self.wfile.write(tag + b" NO auth failed\r\n")
                     continue
@@ -72,7 +75,7 @@ def stand(monkeypatch, mail_tls):
     msg["Subject"] = "Проект"
     msg.set_content("Проверьте документ.", charset="windows-1251")
     msg.add_attachment(b"fake", maintype="application", subtype="pdf", filename="тест.pdf")
-    with socketserver.TCPServer(("127.0.0.1", 0), FixtureIMAP) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), FixtureIMAP) as server:
         server.state = dict(
             ids=[1, 2], epoch=10, flags=b"", reads=0, fail=False, message=msg.as_bytes()
         )
@@ -91,6 +94,25 @@ def stand(monkeypatch, mail_tls):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_parallel_mailboxes(stand, register):
+    c = register[0]()
+    boxes = [
+        c.post(
+            "/api/accounts", json=dict(host="imap.example.org", login=name, password="test-secret")
+        ).json()
+        for name in ("first", "second")
+    ]
+    stand["barrier"] = threading.Barrier(2)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(worker.tick) for _ in boxes]
+        assert all(job.result(timeout=15) for job in jobs)
+    assert not worker.tick()
+    for box in boxes:
+        rows = c.get("/api/mail/" + box).json()
+        assert sorted(row["uid"] for row in rows) == [1, 2]
+        assert all(row["account"] == box for row in rows)
 
 
 def test_custom_exchange_preflight(register, monkeypatch, stand):

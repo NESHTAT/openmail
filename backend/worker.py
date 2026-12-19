@@ -53,9 +53,12 @@ def inbox_cursor(previous, scan, pending):
     return cursor
 
 
-def tick():
-    lease = secrets.token_hex()
+def claim(lease):
     with engine.begin() as c:
+        if c.dialect.name == "sqlite":
+            # FOR UPDATE is ignored by SQLite. Serialize only the short claim,
+            # never the remote connection or the download.
+            c.exec_driver_sql("BEGIN IMMEDIATE")
         row = c.execute(
             select(a)
             .where(a.c.host != "", a.c.due <= now())
@@ -64,12 +67,20 @@ def tick():
             .with_for_update(skip_locked=True)
         ).first()
         if not row:
-            return False
+            return None
         c.execute(
             a.update()
             .where(a.c.id == row.id)
             .values(lease=lease, due=now() + 180, state="Синхронизация")
         )
+        return row
+
+
+def tick():
+    lease = secrets.token_hex()
+    row = claim(lease)
+    if not row:
+        return False
     guard = (a.c.id == row.id) & (a.c.owner == row.owner) & (a.c.lease == lease)
     try:
         client = mailbox(row)
@@ -124,6 +135,8 @@ def tick():
             if folder != "INBOX":
                 folders[folder] = "ready"
         with engine.begin() as c:
+            if c.dialect.name == "sqlite":
+                c.exec_driver_sql("BEGIN IMMEDIATE")
             if not c.scalar(select(a.c.id).where(guard).with_for_update()):
                 return True
             # No IMAP calls under the lock. A move and both folder snapshots
@@ -312,6 +325,12 @@ def outbox():
 def run(heartbeat=False):
     # A slow mailbox sync must not block cancellation or scheduled delivery.
     threading.Thread(target=outbox, name="outbox", daemon=True).start()
+    if engine.dialect.name == "sqlite":
+        threading.Thread(target=sync_loop, name="second-mailbox", daemon=True).start()
+    sync_loop(heartbeat)
+
+
+def sync_loop(heartbeat=False):
     while True:
         try:
             worked = tick()

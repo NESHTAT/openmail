@@ -1,22 +1,21 @@
-**Загрузка списка по частям.** Первые письма можно читать, пока загружается остальной список. Полный текст запрашивается при открытии. Поиск учитывает и те письма, которые вы ещё не открывали.
+**Быстрые обновления.** Настольное приложение может проверять два ящика одновременно. При небольших изменениях оно запрашивает только затронутые письма и цепочки. Если ничего не изменилось, список повторно не передаётся.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Большие ящики](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.23/docs/GUIDE.md#большие-ящики)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Большие ящики](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.24/docs/GUIDE.md#большие-ящики)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.23/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.23/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.23/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.24/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.24/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.24/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- В папке с более чем 100 цепочками перейдите на следующую страницу.
-- Введите номер страницы и нажмите Enter.
-- Найдите письмо с другой страницы через строку поиска.
+- Откройте демоящик, отметьте письмо прочитанным и сохраните черновик.
+- Переключитесь между папками и проверьте, что изменения сохранились.
 
 ### Перед установкой
 
@@ -26,4 +25,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.23) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.23/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.24) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.24/docs/QUALIFICATION.md)

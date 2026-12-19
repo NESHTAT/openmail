@@ -43,6 +43,7 @@ from .db import (
     letters,
     memory,
     projects,
+    schema,
     users,
     visible_folder,
     visible_unread,
@@ -828,8 +829,18 @@ def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
         )
 
 
-def mail_batches(id, owner, rules, compact):
+def mail_batches(id, owner, rules, compact, changes=None):
     with engine.connect() as c:
+        scope = (m.c.account == id) & (a.c.owner == owner)
+        if changes is not None:
+            ids, threads = changes
+            # A single OR can make SQLite scan the entire mailbox in date order.
+            affected = select(m.c.id).where(m.c.id.in_(ids))
+            if threads:
+                affected = affected.union(
+                    select(m.c.id).where(m.c.account == id, m.c.thread.in_(threads))
+                )
+            scope &= m.c.id.in_(affected)
         notes = c.execute(entries(owner, id)).all()
         groups = project_list(c, id) if compact else []
         result = c.execute(
@@ -840,7 +851,7 @@ def mail_batches(id, owner, rules, compact):
                 visible_unread.label("unread"),
             )
             .join(a)
-            .where(m.c.account == id, a.c.owner == owner)
+            .where(scope)
             .order_by(m.c.received.desc(), m.c.id)
             .execution_options(yield_per=256)
         ).mappings()
@@ -858,19 +869,46 @@ def mail_batches(id, owner, rules, compact):
             yield to_json(rows)
 
 
+def mail_changes(c, box, cursor):
+    log = schema.tables.get("mail_log")
+    if log is None:
+        return {}, None
+    seq = c.scalar(select(func.max(log.c.seq)).where(log.c.account == box)) or 0
+    headers = {"X-Mail-Cursor": str(seq), "Cache-Control": "no-store"}
+    if not re.fullmatch(r"[0-9]{1,19}", cursor) or not 0 <= seq - int(cursor) <= 256:
+        return headers, None
+    if seq == int(cursor):
+        return headers, ([], [])
+    rows = c.execute(select(log).where(log.c.account == box, log.c.seq > int(cursor))).all()
+    if any(row.mid is None for row in rows):
+        return headers, None
+    return headers, (sorted({r.mid for r in rows}), sorted({r.thread for r in rows if r.thread}))
+
+
 @app.get("/api/mail/{id}")
 def mail(id: str, request: Request, u=Depends(user)):
+    compact = request.headers.get("accept") == "application/x-ndjson"
     with engine.connect() as c:
+        if compact and c.dialect.name == "sqlite":
+            # Read rules and cursor in the same snapshot. Later writes are replayed
+            # on the next refresh even if already visible to the streaming query.
+            c.exec_driver_sql("BEGIN")
         rules = account(c, id, u).rules
-    if request.headers.get("accept") == "application/x-ndjson":
+        if compact:
+            headers, changes = mail_changes(c, id, request.headers.get("x-mail-cursor", ""))
+    if compact:
+        if changes is not None and not changes[0]:
+            return Response(status_code=204, headers=headers)
 
         def stream():
-            for batch in mail_batches(id, u.id, rules, True):
+            if changes is not None:
+                yield to_json({"replace": changes[0]}) + b"\n"
+            for batch in mail_batches(id, u.id, rules, True, changes):
                 yield batch + b"\n"
             # A broken connection must not turn a partial mailbox into a complete one.
             yield b"null\n"
 
-        return StreamingResponse(stream(), media_type="application/x-ndjson")
+        return StreamingResponse(stream(), media_type="application/x-ndjson", headers=headers)
     output = BytesIO()
     output.write(b"[")
     for batch in mail_batches(id, u.id, rules, False):

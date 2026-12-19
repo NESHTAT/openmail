@@ -1,23 +1,42 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./client";
+import { api, client } from "./client";
 import type { Message } from "./main";
 
+const cursors = new WeakMap<Message[], string>();
+
+export function withDraft(rows: Message[], id: string, text: string) {
+  const updated = rows.map((row) =>
+    row.id === id ? { ...row, draft: text } : row,
+  );
+  const cursor = cursors.get(rows);
+  if (cursor) cursors.set(updated, cursor);
+  return updated;
+}
+
 export async function listMail(
+  email: string,
   box: string,
   signal: AbortSignal,
   preview?: (rows: Message[]) => void,
 ): Promise<Message[]> {
+  const previous = client.getQueryData<Message[]>(["mail", email, box]);
+  const cursor = previous && cursors.get(previous);
   const response = await fetch("/api/mail/" + box, {
     signal,
-    headers: { Accept: "application/x-ndjson" },
+    headers: {
+      Accept: "application/x-ndjson",
+      ...(cursor ? { "X-Mail-Cursor": cursor } : {}),
+    },
   });
+  if (response.status === 204 && previous && cursor) return previous;
   if (!response.ok) throw Error("Не удалось загрузить список писем");
   if (!response.headers.get("content-type")?.includes("application/x-ndjson"))
     return response.json();
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   const rows: Message[] = [];
+  let replace: Set<string> | undefined;
   let rest = "";
   try {
     while (true) {
@@ -28,9 +47,30 @@ export async function listMail(
       );
       rest = lines.pop()!;
       for (const line of lines) {
-        const batch: Message[] | null = JSON.parse(line);
-        if (batch === null) return rows;
-        if (!rows.length && batch.length >= 100) preview?.(batch);
+        const batch: Message[] | null | { replace: string[] } =
+          JSON.parse(line);
+        if (batch === null) {
+          if (replace && previous) {
+            for (const row of rows) replace.add(row.id);
+            for (const row of previous)
+              if (!replace.has(row.id)) rows.push(row);
+            rows.sort(
+              (a, b) =>
+                b.received - a.received ||
+                (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+            );
+          }
+          const next = response.headers.get("X-Mail-Cursor");
+          if (next) cursors.set(rows, next);
+          return rows;
+        }
+        if (!Array.isArray(batch)) {
+          if (!previous || !cursor || replace || rows.length)
+            throw Error("Неверное обновление списка");
+          replace = new Set(batch.replace);
+          continue;
+        }
+        if (!replace && !rows.length && batch.length >= 100) preview?.(batch);
         rows.push(...batch);
       }
     }

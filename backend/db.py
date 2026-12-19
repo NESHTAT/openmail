@@ -140,6 +140,7 @@ messages = Table(
 )
 
 Index("ix_mail_order", messages.c.account, messages.c.received.desc(), messages.c.id)
+Index("ix_mail_thread", messages.c.account, messages.c.thread)
 
 # Keep the provider's folder and flags intact for synchronization and MIME retrieval.
 visible_folder = case(
@@ -203,3 +204,10 @@ memory = Table(
         ["message", "part"], ["documents.message", "documents.part"], ondelete="CASCADE"
     ),
 )
+
+# SQLite serializes writers, so the sequence also follows commit order.
+if engine.dialect.name == "sqlite":
+    from .mail_log import create_log, register_log
+
+    mail_log = create_log(schema)
+    event.listen(schema, "after_create", register_log)
