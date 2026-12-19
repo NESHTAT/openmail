@@ -50,6 +50,17 @@ def test_mail_tracks_replies_across_batches(register):
     assert [r["id"] for r in (first + second)[-301:]] == [r["id"] for r in rows]
     assert not second[-1]["analysis"]["reply"]
     assert all("body" not in row for row in first + second)
+    headers = {"Accept": "application/x-ndjson", "X-Mail-Cursor": stream.headers["X-Mail-Cursor"]}
+    assert c.get("/api/mail/" + box, headers=headers).status_code == 204
+    with engine.begin() as db:
+        db.execute(messages.delete().where(messages.c.id == rows[0]["id"]))
+    delta = c.get("/api/mail/" + box, headers=headers)
+    removed, changed, end = map(json.loads, delta.content.split(b"\n")[:-1])
+    assert removed == {"replace": [rows[0]["id"]]} and end is None
+    assert len(changed) == 1 and changed[0]["id"] == rows[-1]["id"]
+    assert changed[0]["analysis"]["reply"]
+    headers["X-Mail-Cursor"] = "0"
+    assert c.get("/api/mail/" + box, headers=headers).content.startswith(b"[")
 
 
 def test_body_search_and_read_are_private(register):

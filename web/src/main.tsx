@@ -13,7 +13,7 @@ import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
 import { QuickSearch } from "./quick-search";
-import { listMail, useBodyHits } from "./mail-list";
+import { listMail, useBodyHits, withDraft } from "./mail-list";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
 import { Composer, useLetters, deliveryLabels, type Source } from "./compose";
@@ -775,11 +775,13 @@ function useDrafts(email: string) {
       if (!client.getQueryData(queryKey) && client.isFetching({ queryKey }))
         await client.fetchQuery({
           queryKey,
-          queryFn: ({ signal }) => listMail(d.account, signal),
+          structuralSharing: false,
+          queryFn: ({ signal }) => listMail(email, d.account, signal),
         });
       await client.cancelQueries({ queryKey });
-      client.setQueryData<Message[]>(queryKey, (rows) =>
-        rows?.map((row) => (row.id === id ? { ...row, draft: text } : row)),
+      client.setQueryData<Message[]>(
+        queryKey,
+        (rows) => rows && withDraft(rows, id, text),
       );
       if (d.text === text) {
         window.clearTimeout(d.timer);
@@ -1172,8 +1174,9 @@ function Workspace({
     refetch,
   } = useQuery<Message[]>({
     queryKey: ["mail", me.email, a.id],
+    structuralSharing: false,
     queryFn: ({ signal }) =>
-      listMail(a.id, signal, (rows) => {
+      listMail(me.email, a.id, signal, (rows) => {
         if (!signal.aborted && !client.getQueryData(["mail", me.email, a.id]))
           setPreview(rows);
       }),
@@ -1229,8 +1232,9 @@ function Workspace({
           .filter((box) => box.id !== a.id)
           .map((box) => ({
             queryKey: ["mail", me.email, box.id],
+            structuralSharing: false,
             queryFn: ({ signal }: { signal: AbortSignal }) =>
-              listMail(box.id, signal),
+              listMail(me.email, box.id, signal),
             refetchInterval: syncing(box) ? 5000 : 60000,
           }))
       : [],

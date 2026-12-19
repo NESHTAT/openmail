@@ -100,7 +100,21 @@ def measure(state, size):
         assert (
             compact.content.count(b'"account":"box"') == size and b'"body":' not in compact.content
         )
+        headers = {
+            "Accept": "application/x-ndjson",
+            "X-Mail-Cursor": compact.headers["X-Mail-Cursor"],
+        }
         del compact
+        start = perf_counter()
+        assert client.get("/api/mail/box", headers=headers).status_code == 204
+        stats["idle_ms"] = round((perf_counter() - start) * 1000, 2)
+        with engine.begin() as db:
+            db.execute(messages.update().where(messages.c.id == "0" * 32).values(unread=1))
+        start = perf_counter()
+        delta = client.get("/api/mail/box", headers=headers).raise_for_status()
+        stats["delta_ms"] = round((perf_counter() - start) * 1000, 2)
+        stats["delta_bytes"] = len(delta.content)
+        assert delta.content.count(b'"account":"box"') == 1
     engine.dispose()
     start = perf_counter()
     name = backup.snapshot(state, owner.id, owner.password, key)
