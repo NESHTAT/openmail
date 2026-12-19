@@ -23,6 +23,50 @@ test("Быстрый поиск: команды, контакты, файлы и
   try {
     expect((await post("accounts", { demo: true })).ok()).toBeTruthy();
     await page.goto(origin + "/app");
+    await test.step("Оформление: пример, сохранение и сброс", async () => {
+      const click = (name: string) =>
+        page.getByRole("button", { name, exact: true }).click();
+      const body = page.locator(".reader .body");
+      const first = page.locator(".letters .letter").first();
+      await expect(body).toHaveCSS("font-size", "15px");
+      await click("Настройки");
+      await click("Тёмная");
+      await click("Зелёный");
+      await click("Плотно");
+      await click("Без текста");
+      await click("22");
+      await expect(page.locator(".look-body")).toHaveCSS("font-size", "22px");
+      await expect(page.locator(".look-row")).toHaveCSS(
+        "background-color",
+        "rgb(32, 61, 55)",
+      );
+      await expect(page.locator(".look-row .mail-snippet")).toBeHidden();
+      await page.setViewportSize({ width: 375, height: 720 });
+      expect(
+        await page
+          .locator(".preferences")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBeTruthy();
+      await page.setViewportSize({ width: 1280, height: 840 });
+      await click("Назад");
+      await page.reload();
+      await expect(body).toHaveCSS("font-size", "22px");
+      await expect(first).toHaveCSS("padding-top", "8px");
+      await expect(first.locator(".mail-snippet")).toBeHidden();
+      await expect(page.locator(".selected-letter")).toHaveCSS(
+        "background-color",
+        "rgb(32, 61, 55)",
+      );
+      await click("Настройки");
+      await click("Сбросить оформление");
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        "system",
+      );
+      await click("Назад");
+      await expect(body).toHaveCSS("font-size", "15px");
+      await expect(first.locator(".mail-snippet")).toBeVisible();
+    });
     const filter = page.getByPlaceholder("Поиск по почте");
     await filter.fill("нет такого письма");
     const quick = page.getByRole("dialog", { name: "Быстрый поиск" });

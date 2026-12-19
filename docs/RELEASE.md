@@ -1,22 +1,22 @@
-**Отправка по расписанию и отмена.** В окне подтверждения можно выбрать дату и время. При обычной отправке в приложении есть 15 секунд на отмену. В «Исходящих» можно вернуть письмо в черновики до начала обработки. Оставьте приложение запущенным: при задержке более 15 минут потребуется новое подтверждение.
+**Оформление почты.** Выберите один из пяти акцентных цветов, настройте плотность списка и размер текста писем. Под темой можно показать одну или две строки либо скрыть текст. Пример от Пикселя меняется сразу. Настройки сохраняются на устройстве.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Отправка по расписанию](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.17/docs/GUIDE.md#отправка-по-расписанию)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Оформление почты](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.18/docs/GUIDE.md#оформление-почты)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.17/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.17/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.17/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.18/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.18/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.18/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- В демоящике ответьте на письмо про макеты «Орбиты» и нажмите «Проверить отправку».
-- Выберите «По расписанию», укажите завтрашнюю дату и нажмите «Запланировать проверку».
-- В «Исходящих» отмените отправку и откройте письмо в черновиках.
+- Откройте «Настройки → Общие → Оформление».
+- Выберите тёмную тему, зелёный акцент и текст 19 пикселей.
+- Посмотрите пример и вернитесь к письму. «Сбросить оформление» вернёт исходный вид.
 
 ### Перед установкой
 
@@ -26,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.17) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.17/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.18) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.18/docs/QUALIFICATION.md)

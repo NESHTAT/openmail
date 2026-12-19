@@ -204,6 +204,7 @@ web/src/organize.tsx
 web/src/organize.css
 web/src/preview.tsx
 web/src/preview.css
+web/src/appearance.tsx
 web/src/quick-search.tsx
 web/src/quick-search.css
 web/src/sidebar.css
