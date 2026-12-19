@@ -74,6 +74,7 @@ migrations/versions/83db1e521bac_delivery.py
 migrations/versions/04c09f629aed_ews_smtp.py
 migrations/versions/57abc1f42e04_local_actions.py
 migrations/versions/71e8a12bc013_schedule.py
+migrations/versions/87b40a092ea6_pixel.py
 migrations/versions/2fd64199c770_mail_oauth.py
 migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py
@@ -205,6 +206,7 @@ web/src/organize.css
 web/src/preview.tsx
 web/src/preview.css
 web/src/appearance.tsx
+web/src/pixel.tsx
 web/src/quick-search.tsx
 web/src/quick-search.css
 web/src/sidebar.css

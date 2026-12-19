@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, StrictBool
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -288,6 +289,54 @@ def account(c, id, u):
     return row
 
 
+Tone = Literal["Деловой", "Дружелюбный", "Кратко", "Официальный"]
+
+
+class ContactStyle(BaseModel, extra="forbid", str_strip_whitespace=True):
+    contact: str = Field(min_length=1, max_length=254, pattern=r"^[^\x00-\x1f]+$")
+    tone: Tone
+
+
+class Preferences(BaseModel, extra="forbid"):
+    revision: int = Field(ge=0, lt=2**63 - 1, strict=True)
+    tone: Tone
+    by_name: StrictBool
+    contacts: list[ContactStyle] = Field(max_length=100)
+
+
+@app.get("/api/pixel/{box}")
+def preferences(box: str, u=Depends(user)):
+    with engine.connect() as c:
+        row = account(c, box, u)
+        return dict(
+            revision=row.pixel_revision,
+            **(row.pixel or dict(tone="Деловой", by_name=True, contacts=[])),
+        )
+
+
+@app.post("/api/pixel/{box}")
+def set_preferences(box: str, b: Preferences, u=Depends(user)):
+    with engine.begin() as c:
+        row = account(c, box, u)
+        seen = set()
+        for item in b.contacts:
+            item.contact = item.contact.casefold()
+            if item.contact in seen:
+                raise HTTPException(422, "Контакт повторяется.")
+            if row.host or "@" in item.contact:
+                if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", item.contact):
+                    raise HTTPException(422, "Для контакта нужен один адрес почты.")
+            seen.add(item.contact)
+        data = b.model_dump(exclude={"revision"})
+        if not c.execute(
+            a.update()
+            .where(a.c.id == box, a.c.owner == u.id, a.c.pixel_revision == b.revision)
+            .values(pixel=data, pixel_revision=b.revision + 1)
+        ).rowcount:
+            raise HTTPException(409, "Настройки уже изменились. Обновите страницу.")
+        return dict(revision=b.revision + 1, **data)
+
+
 class Template(BaseModel, extra="forbid", str_strip_whitespace=True):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f]+$")
     text: str = Field(min_length=1, max_length=1000, pattern=r"^[^\x00]+$")
@@ -537,6 +586,7 @@ def export(u=Depends(user)):
                 a.c.days,
                 a.c.rules,
                 a.c.replies,
+                a.c.pixel,
                 a.c.local_folders,
             ).where(a.c.owner == u.id)
         ).mappings()

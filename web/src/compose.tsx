@@ -866,7 +866,12 @@ function Editor({
           message={{
             account,
             subject: content.subject,
-            contacts: { [address]: contacts.get(address) ?? "" },
+            contacts:
+              /^[^@\s,;<>]+@[^@\s,;<>]+$/.test(address) &&
+              !content.cc.trim() &&
+              !content.bcc.trim()
+                ? { [address]: contacts.get(address) ?? "" }
+                : {},
           }}
           draft={text}
           insert={(value, replace) => {

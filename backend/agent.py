@@ -7,9 +7,36 @@ from sqlalchemy import select
 
 from .db import accounts, documents, memory, projects, visible_folder, visible_unread
 from .db import messages as m
-from .followups import inferred_cards, report, scan, sent_hint
+from .followups import correspondents, inferred_cards, report, scan, sent_hint
 from .memory import entries
 from .search import AMOUNT, project_matches
+
+
+def suggested_reply(row):
+    prefs = row.pixel or {}
+    people = correspondents(row.recipients if row.folder == "SENT" else row.sender)
+    contact, name = next(iter(people.items())) if len(people) == 1 else ("", "")
+    tones = {v["contact"]: v["tone"] for v in prefs.get("contacts", [])}
+    tone = tones.get(contact, prefs.get("tone", "Деловой"))
+    if tone == "Кратко":
+        return "Спасибо! Какие детали важно учесть?"
+    greeting, body = {
+        "Деловой": (
+            "Здравствуйте",
+            f"Спасибо за письмо «{row.subject}». Подскажите, пожалуйста, какие детали важно учесть?",
+        ),
+        "Дружелюбный": (
+            "Привет",
+            f"Спасибо за письмо про «{row.subject}»! Что сейчас важнее всего?",
+        ),
+        "Официальный": (
+            "Добрый день",
+            f"Благодарю за информацию по теме «{row.subject}». Прошу уточнить детали.",
+        ),
+    }[tone]
+    if name and prefs.get("by_name", True):
+        greeting += ", " + name.split()[0]
+    return f"{greeting}! {body}"
 
 
 def weekly_review(db, owner, account, offset):
@@ -479,7 +506,7 @@ def chat(db, owner, account, question, current, previous, offset=0, timezone_min
         if not target:
             return say("Откройте письмо или сначала найдите его через чат.")
         row = db.execute(
-            select(m)
+            select(m, accounts.c.pixel)
             .join(accounts)
             .where(accounts.c.owner == owner, m.c.account == account, m.c.id == target)
         ).first()
@@ -492,10 +519,7 @@ def chat(db, owner, account, question, current, previous, offset=0, timezone_min
         if "кто " in q:
             answer = f"Отправитель: {row.sender}."
         elif "что ответить" in q:
-            answer = (
-                row.draft
-                or f"Вариант ответа:\nЗдравствуйте! Спасибо за письмо «{row.subject}». Подскажите, пожалуйста, какие детали важно учесть?"
-            )
+            answer = row.draft or "Вариант ответа:\n" + suggested_reply(row)
         elif "просят" in q or "хотят" in q:
             answer = (
                 "\n".join(f"• {task}" for task in tasks) or "Не нашёл явных просьб в этом письме."
