@@ -197,6 +197,7 @@ web/src/contacts.tsx
 web/src/courier.css
 web/src/courier.tsx
 web/src/main.tsx
+web/src/mail-list.ts
 web/src/memory.tsx
 web/src/model-settings.tsx
 web/src/notifications.tsx

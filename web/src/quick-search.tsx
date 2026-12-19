@@ -8,11 +8,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { directory } from "./contacts";
+import { useBodyHits } from "./mail-list";
 import type { Message } from "./main";
 import { groups } from "./sidebar";
 import "./quick-search.css";
 
 type Props = {
+  account: string;
   mail: Message[];
   mailbox: string;
   loading: boolean;
@@ -41,6 +43,7 @@ const shortcuts = new Map([
 ]);
 
 export function QuickSearch({
+  account,
   mail,
   mailbox,
   loading,
@@ -61,6 +64,7 @@ export function QuickSearch({
     [messages],
   );
   const needle = normalize(text.trim());
+  const hits = useBodyHits([account], needle, true);
   const results = useMemo(() => {
     const matches = (value: string) => normalize(value).includes(needle);
     const actions: Result[] = commands
@@ -125,7 +129,11 @@ export function QuickSearch({
         matches(m.recipients)
       ) {
         letters.push(row);
-      } else if (bodyHits.length < 8 && matches(m.body)) bodyHits.push(row);
+      } else if (
+        bodyHits.length < 8 &&
+        (hits.ids?.has(m.id) || matches(m.body ?? ""))
+      )
+        bodyHits.push(row);
       if (!needle && letters.length === 4) break;
     }
     return [
@@ -134,7 +142,7 @@ export function QuickSearch({
       ...files,
       ...letters.concat(bodyHits).slice(0, 8),
     ];
-  }, [messages, people, needle, open, navigate]);
+  }, [messages, people, needle, open, navigate, hits.ids]);
   const active = Math.min(cursor, results.length - 1);
   useEffect(() => {
     const node = dialog.current!;
@@ -220,13 +228,16 @@ export function QuickSearch({
             </div>
           ))}
         </div>
+        {hits.failed && <p role="alert">Поиск по тексту недоступен</p>}
         {(failed || loading || !results.length) && (
           <p role="status">
             {failed
               ? "Не удалось загрузить почту"
               : loading
                 ? "Загружаю почту…"
-                : "Ничего не найдено. Попробуйте другое слово."}
+                : hits.pending
+                  ? "Ищу в тексте писем…"
+                  : "Ничего не найдено. Попробуйте другое слово."}
           </p>
         )}
         <div className="quick-foot">

@@ -90,6 +90,17 @@ def measure(state, size):
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             stats["peak_mib"] = round(peak / (2**20 if sys.platform == "darwin" else 1024), 1)
         del result
+        start = perf_counter()
+        compact = client.get(
+            "/api/mail/box", headers={"Accept": "application/x-ndjson"}
+        ).raise_for_status()
+        stats["compact_s"] = round(perf_counter() - start, 3)
+        stats["compact_mib"] = round(len(compact.content) / 2**20, 1)
+        assert compact.content.endswith(b"null\n")
+        assert (
+            compact.content.count(b'"account":"box"') == size and b'"body":' not in compact.content
+        )
+        del compact
     engine.dispose()
     start = perf_counter()
     name = backup.snapshot(state, owner.id, owner.password, key)

@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field, StrictBool
 from pydantic_core import to_json
@@ -61,7 +61,7 @@ from .models import router as models_router
 from .organize import router as organize_router
 from .rules import Rules, apply_rules
 from .sandbox import SOCKET
-from .search import Filters, parse, search
+from .search import Filters, parse, project_matches, search
 from .worker import record
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -828,11 +828,10 @@ def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
         )
 
 
-@app.get("/api/mail/{id}")
-def mail(id: str, u=Depends(user)):
+def mail_batches(id, owner, rules, compact):
     with engine.connect() as c:
-        box = account(c, id, u)
-        notes = c.execute(entries(u.id, id)).all()
+        notes = c.execute(entries(owner, id)).all()
+        groups = project_list(c, id) if compact else []
         result = c.execute(
             select(
                 *(col for col in m.c if col.name not in ("folder", "unread")),
@@ -840,21 +839,75 @@ def mail(id: str, u=Depends(user)):
                 visible_folder.label("folder"),
                 visible_unread.label("unread"),
             )
-            .where(m.c.account == id)
+            .join(a)
+            .where(m.c.account == id, a.c.owner == owner)
             .order_by(m.c.received.desc(), m.c.id)
             .execution_options(yield_per=256)
         ).mappings()
         batches = ([dict(row) for row in batch] for batch in result.partitions(256))
-        # Release the database connection before serving slow clients.
-        output = BytesIO()
-        output.write(b"[")
         for rows in annotate_batches(batches, notes):
-            apply_rules(rows, box.rules)
-            if output.tell() > 1:
-                output.write(b",")
-            output.write(to_json(rows)[1:-1])
-        output.write(b"]")
-        return Response(output.getvalue(), media_type="application/json")
+            apply_rules(rows, rules)
+            if compact:
+                for row in rows:
+                    if groups and row["folder"] in ("INBOX", "ARCHIVE", "SENT"):
+                        row["project_ids"] = [
+                            p["id"] for p in groups if project_matches(row, p["terms"])
+                        ]
+                    for field in ("body", "epoch", "uid", "mime_sha256", "ews_id"):
+                        row.pop(field, None)
+            yield to_json(rows)
+
+
+@app.get("/api/mail/{id}")
+def mail(id: str, request: Request, u=Depends(user)):
+    with engine.connect() as c:
+        rules = account(c, id, u).rules
+    if request.headers.get("accept") == "application/x-ndjson":
+
+        def stream():
+            for batch in mail_batches(id, u.id, rules, True):
+                yield batch + b"\n"
+            # A broken connection must not turn a partial mailbox into a complete one.
+            yield b"null\n"
+
+        return StreamingResponse(stream(), media_type="application/x-ndjson")
+    output = BytesIO()
+    output.write(b"[")
+    for batch in mail_batches(id, u.id, rules, False):
+        if output.tell() > 1:
+            output.write(b",")
+        output.write(batch[1:-1])
+    output.write(b"]")
+    return Response(output.getvalue(), media_type="application/json")
+
+
+class BodySearch(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=500)
+    quick: bool = False
+
+
+@app.post("/api/body-matches/{id}")
+def body_matches(id: str, b: BodySearch, u=Depends(user)):
+    def normalize(value):
+        return value.lower().replace("ё", "е") if b.quick else value.lower()
+
+    needle = normalize(b.text)
+    stmt = select(m.c.id, m.c.body).join(a).where(a.c.owner == u.id, m.c.account == id)
+    if b.quick:
+        stmt = stmt.where(visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]))
+    with engine.connect() as c:
+        account(c, id, u)
+        return [
+            mid
+            for mid, body in c.execute(stmt.execution_options(yield_per=100))
+            if needle in normalize(body or "")
+        ]
+
+
+@app.get("/api/message/{id}")
+def read_message(id: str, u=Depends(user)):
+    with engine.connect() as c:
+        return {"body": source(c, id, u).body}
 
 
 def source(c, id, u):

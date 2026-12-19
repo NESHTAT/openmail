@@ -54,7 +54,7 @@ export function Contacts({
     [mail, selected],
   );
   const links = useMemo(
-    () => projects.data?.filter((p) => search(rows, p.terms).length),
+    () => projects.data?.filter((p) => search(rows, p).length),
     [rows, projects.data],
   );
   const needle = query.trim().toLowerCase();
