@@ -1,22 +1,22 @@
-**Пиксель запоминает стиль ответов.** Выберите стиль для ящика и сохраните исключения для контактов. Быстрые ответы и локальный чат учитывают эти настройки. В «Настройки → Ассистент» можно отключить обращение по имени, изменить или удалить предпочтения.
+**Почта без сети.** В установленном приложении доступны загруженные письма, поиск и сохранение черновиков. При возврате связи OpenMail запрашивает обновление ящиков. Отправка через SMTP требует сети.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Память Пикселя](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.19/docs/GUIDE.md#память-пикселя)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Работа без сети](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.20/docs/GUIDE.md#работа-без-сети)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.19/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.19/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.19/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.20/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.20/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.20/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- В демоящике откройте письмо Анны и нажмите «Шаблоны и подпись».
-- Выберите «Дружелюбный» и нажмите «Запомнить для контакта».
-- Спросите Пикселя в локальном чате «Что ответить?» для письма без черновика.
+- В установленном приложении откройте демоящик, затем отключите сеть.
+- Найдите «Орбита» через ⌘K или Ctrl+K, наберите ответ и дождитесь «Сохранено».
+- Откройте письмо заново и проверьте черновик. Включите сеть.
 
 ### Перед установкой
 
@@ -26,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.19) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.19/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.20) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.20/docs/QUALIFICATION.md)

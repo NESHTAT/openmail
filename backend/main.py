@@ -143,6 +143,7 @@ def me(u=Depends(user)):
         )
         return dict(
             email=u.email,
+            desktop=getattr(app.state, "desktop", False),
             accounts=[dict(r, smtp=server(r)) for r in rows.mappings()],
             hosts=hosts(),
             custom_imap=desktop_custom_imap(),
@@ -677,6 +678,29 @@ def renew(id: str, b: Credential, request: Request, u=Depends(user)):
                 state="В очереди",
             )
         )
+
+
+@app.post("/api/reconnect")
+def reconnect(request: Request, u=Depends(user)):
+    """Wake only idle desktop readers; never retry outbound delivery here."""
+    if not getattr(app.state, "desktop", False):
+        raise HTTPException(404)
+    throttle(request, u.email, "reconnect")
+    stamp = now()
+    with engine.begin() as c:
+        queued = c.execute(
+            a.update()
+            .where(
+                a.c.owner == u.id,
+                a.c.host != "",
+                a.c.lease.is_(None),
+                a.c.due.is_not(None),
+                a.c.state.in_(["Готово", "Ошибка подключения или чтения"]),
+                (a.c.errors > 0) | (func.coalesce(a.c.last_sync, 0) < stamp - 30),
+            )
+            .values(due=stamp, state="В очереди")
+        ).rowcount
+    return {"queued": queued}
 
 
 @app.post("/api/accounts/{id}/{action}")

@@ -1,8 +1,31 @@
 import { QueryClient } from "@tanstack/react-query";
-import { useState, FormEvent } from "react";
+import { useState, FormEvent, useSyncExternalStore } from "react";
+
+const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+  location.hostname,
+);
+function subscribeNetwork(change: () => void) {
+  window.addEventListener("offline", change);
+  window.addEventListener("online", change);
+  return () => {
+    window.removeEventListener("offline", change);
+    window.removeEventListener("online", change);
+  };
+}
+export function useOffline() {
+  return useSyncExternalStore(subscribeNetwork, () => !navigator.onLine);
+}
 
 export const client = new QueryClient({
-  defaultOptions: { queries: { retry: false, refetchInterval: 10000 } },
+  defaultOptions: {
+    queries: {
+      retry: false,
+      refetchInterval: 10000,
+      // The local engine remains reachable when the OS loses its network.
+      networkMode: loopback ? "always" : "online",
+      refetchOnReconnect: true,
+    },
+  },
 });
 export async function api(url: string, data?: unknown, signal?: AbortSignal) {
   const res = await fetch(

@@ -148,6 +148,43 @@ def test_provider_selection(register, monkeypatch):
     assert connector.suggested_host("test@mail.ru.example.org") is None
 
 
+def test_reconnect_after_interruption(stand, register, monkeypatch):
+    from backend.main import app
+
+    create, _ = register
+    c, other = create(), create("other@example.org")
+    path = "/api/reconnect"
+    assert c.post(path).status_code == 404
+    monkeypatch.setattr(app.state, "desktop", True, raising=False)
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    assert worker.tick()
+    assert c.post(path).json() == {"queued": 0}
+    mail = "/api/mail/" + box
+    message = c.get(mail).json()[0]
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    stand["fail"] = True
+    assert worker.tick()
+    assert c.post(
+        "/api/message/" + message["id"], json={"draft": "Без сети", "previous_draft": ""}
+    ).is_success
+    assert other.post(path).json() == {"queued": 0}
+    assert c.post(path).json() == {"queued": 1}
+    assert c.post(path).json() == {"queued": 0}
+    stand["fail"] = False
+    assert worker.tick()
+    assert c.get(mail).json()[0]["draft"] == "Без сети"
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0, last_sync=0, lease="active"))
+    assert c.post(path).json() == {"queued": 0}
+    stand["expired"] = True
+    assert worker.tick()
+    assert c.post(path).json() == {"queued": 0}
+    assert not worker.tick()
+
+
 def test_sync_over_tls(stand, register):
     c = register[0]()
     id = c.post(

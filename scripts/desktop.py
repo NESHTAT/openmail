@@ -54,6 +54,7 @@ def main():
     from backend.main import app
     from backend.worker import run
 
+    app.state.desktop = True
     port = int(os.getenv("OPENMAIL_PORT", "18082"))
     server = uvicorn.Server(
         uvicorn.Config(
