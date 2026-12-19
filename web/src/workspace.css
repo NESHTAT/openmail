@@ -1414,3 +1414,11 @@ body:has(.shell, .boot) {
     transition: none !important;
   }
 }
+.network-status {
+  flex: none;
+  padding: 6px 12px;
+  text-align: center;
+  background: var(--tint);
+  color: var(--blue);
+  font-size: 13px;
+}

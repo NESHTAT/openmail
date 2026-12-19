@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { api, client, fields, useAction } from "./client";
+import { api, client, fields, useAction, useOffline } from "./client";
 import { Memory, Remember, Deadlines } from "./memory";
 import { AddEvent, Calendar, TodayEvents } from "./calendar";
 import { Auth, Brand } from "./auth";
@@ -84,6 +84,7 @@ type Account = {
   last_sync: number;
 };
 export type Me = {
+  desktop?: boolean;
   email: string;
   accounts: Account[];
   hosts: string[];
@@ -1141,6 +1142,7 @@ function Workspace({
     refetchInterval: syncing(a) ? 5000 : 60000,
   });
   const lastSync = useRef(a.last_sync);
+  const offline = useOffline() && me.desktop;
   useEffect(() => {
     if (lastSync.current !== a.last_sync) {
       lastSync.current = a.last_sync;
@@ -1489,6 +1491,7 @@ function Workspace({
       <main className="desk">
         {(writing || response) && (
           <Composer
+            offline={offline}
             smtp={(response?.box ?? a).smtp}
             source={response?.source}
             account={response?.box.id ?? a.id}
@@ -1755,10 +1758,16 @@ function Workspace({
             {a.host && !unified && (
               <div className="sync">
                 <small role="status">
-                  {loading || syncing(a) ? progress : a.state}
-                  {!collecting && a.last_sync
+                  {offline
+                    ? "Без сети"
+                    : loading || syncing(a)
+                      ? progress
+                      : a.state}
+                  {(!collecting || offline) && a.last_sync
                     ? " · " +
-                      new Date(a.last_sync * 1000).toLocaleTimeString("ru", {
+                      new Date(a.last_sync * 1000).toLocaleString("ru", {
+                        day: "numeric",
+                        month: "short",
                         hour: "2-digit",
                         minute: "2-digit",
                       })
@@ -1800,10 +1809,10 @@ function Workspace({
                   </form>
                 ) : (
                   <button
-                    disabled={collecting}
+                    disabled={collecting || offline}
                     onClick={() => run(() => api(`accounts/${a.id}/sync`, {}))}
                   >
-                    {collecting ? (
+                    {collecting && !offline ? (
                       <>
                         <Pixels /> В работе
                       </>
@@ -2233,6 +2242,9 @@ function Cabinet({ me, updated }: { me: Me; updated: number }) {
   );
   return (
     <div className="shell">
+      {me.desktop && (
+        <NetworkStatus connected={me.accounts.some((box) => !!box.host)} />
+      )}
       {!a && (
         <header className="topbar">
           <Brand />
@@ -2294,6 +2306,52 @@ function Cabinet({ me, updated }: { me: Me; updated: number }) {
           )}
         </main>
       )}
+    </div>
+  );
+}
+function NetworkStatus({ connected }: { connected: boolean }) {
+  const offline = useOffline();
+  const previous = useRef(offline);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const restored = previous.current && !offline;
+    previous.current = offline;
+    if (!restored || !connected) return;
+    const controller = new AbortController();
+    let timer: number;
+    setNotice("Сеть появилась. Проверяю ящики…");
+    api("reconnect", {}, controller.signal)
+      .then(({ queued }) => {
+        if (controller.signal.aborted) return;
+        setNotice(
+          queued
+            ? "Сеть появилась. Почта в очереди на обновление."
+            : "Сеть появилась.",
+        );
+        void client.invalidateQueries({ queryKey: ["me"] });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setNotice(
+            "Не удалось ускорить проверку. Почта обновится по расписанию.",
+          );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted)
+          timer = window.setTimeout(() => setNotice(""), 6000);
+      });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      setNotice("");
+    };
+  }, [offline, connected]);
+  if (!offline && !notice) return null;
+  return (
+    <div className="network-status" role="status">
+      {offline
+        ? "Без сети · Доступны загруженные письма, поиск и черновики."
+        : notice}
     </div>
   );
 }

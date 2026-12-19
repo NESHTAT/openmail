@@ -9,7 +9,7 @@ from shutil import copyfile, which
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "openmail-0.1.0-alpha.19"
+NAME = "openmail-0.1.0-alpha.20"
 SCANNER = "ghcr.io/gitleaks/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854"
 
 

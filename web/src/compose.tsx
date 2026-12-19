@@ -62,6 +62,7 @@ const titles = {
 };
 type Props = {
   smtp?: string | null;
+  offline?: boolean;
   source?: Source;
   account: string;
   login: string;
@@ -338,6 +339,7 @@ const failure = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сохранения.";
 
 function Editor({
+  offline,
   smtp,
   source,
   textOnly,
@@ -895,12 +897,20 @@ function Editor({
             Адреса скрытой копии включены в EML. Не пересылайте сам файл.
           </small>
         )}
+        {offline && smtp && !demo && (
+          <small role="status">
+            Без сети. Сохраните черновик и отправьте его после подключения.
+          </small>
+        )}
         <div className="letter-buttons">
           {smtp && (
             <button
               className="primary"
               disabled={
-                !content.to.trim() && !content.cc.trim() && !content.bcc.trim()
+                (offline && !demo) ||
+                (!content.to.trim() &&
+                  !content.cc.trim() &&
+                  !content.bcc.trim())
               }
               onClick={() => finish("review")}
             >
@@ -947,6 +957,11 @@ function Editor({
         onClose={() => check(undefined)}
       >
         <h2>{demo ? "Демонстрация отправки" : "Отправить письмо?"}</h2>
+        {offline && !demo && (
+          <p role="status">
+            Без сети. Дождитесь подключения для подтверждения отправки.
+          </p>
+        )}
         <p>
           {demo
             ? "Письмо останется в OpenMail. Получатели его не увидят."
@@ -1000,7 +1015,7 @@ function Editor({
           </button>
           <button
             className="primary"
-            disabled={busy || (later && !validTime)}
+            disabled={busy || (offline && !demo) || (later && !validTime)}
             onClick={send}
           >
             {later
