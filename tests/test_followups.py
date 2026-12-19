@@ -15,6 +15,36 @@ def test_promises_are_verbatim_and_not_quoted():
     assert outgoing(body) == (["В пятницу пришлю расчёт.", "Подготовлю договор."], "Согласуете?")
 
 
+def test_mail_tracks_replies_across_batches(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+
+    def item(i):
+        return record(
+            box,
+            "bulk",
+            i,
+            True,
+            dict(
+                sender="test@example.org",
+                recipients="test@example.org",
+                thread="pair" if i in (0, 300) else str(i),
+                subject="Тема",
+                received=100 + i,
+                body="Что выбрать?",
+                files=[],
+            ),
+            "SENT" if i == 300 else "INBOX",
+        )
+
+    with engine.begin() as db:
+        db.execute(messages.insert(), [item(i) for i in range(301)])
+    rows = [r for r in c.get("/api/mail/" + box).json() if r["epoch"] == "bulk"]
+    assert [r["uid"] for r in rows] == list(range(300, -1, -1))
+    assert rows[-2]["analysis"]["reply"]
+    assert not rows[-1]["analysis"]["reply"]
+
+
 def test_followup_cycle(register, monkeypatch):
     create, _ = register
     c, other = create(), create("second@example.org")

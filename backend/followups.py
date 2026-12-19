@@ -3,6 +3,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses
+from functools import lru_cache
 
 from sqlalchemy import case, select
 
@@ -78,16 +79,23 @@ def correspondents(value):
     return addresses
 
 
-def annotate(rows, notes):
+def annotate_batches(batches, notes):
     """Newest first. Match replies only within a thread and with the same correspondent."""
     recorded = {(n.message, n.quote) for n in notes if n.kind == "mine" and n.part is None}
     latest = {}
+    contacts = lru_cache(maxsize=512)(correspondents)
+    for rows in batches:
+        annotate(rows, recorded, latest, contacts)
+        yield rows
+
+
+def annotate(rows, recorded, latest, contacts):
     for row in rows:
         folder = row["folder"]
         if folder not in ("INBOX", "SENT", "ARCHIVE"):
             continue
         sent = folder == "SENT"
-        row["contacts"] = correspondents(row["recipients"] if sent else row["sender"])
+        row["contacts"] = contacts(row["recipients"] if sent else row["sender"])
         analysis = row["analysis"] = dict(row["analysis"])
         if AUTO.search(row["subject"]):
             analysis["reply"] = False
@@ -148,7 +156,7 @@ def scan(db, owner, account, *, period=None, search_body=False):
     if period:
         stmt = stmt.where(messages.c.received.between(*period))
     rows = [dict(row) for row in db.execute(stmt).mappings()]
-    return annotate(rows, notes), notes
+    return next(annotate_batches([rows], notes)), notes
 
 
 def inferred_cards(rows):

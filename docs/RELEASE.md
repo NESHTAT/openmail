@@ -1,22 +1,22 @@
-**Резервные копии.** В «Настройки → Данные» можно создать зашифрованный архив настольного профиля с одним аккаунтом. Для восстановления в пустом профиле нужен отдельно сохранённый ключ. Старая очередь не отправляется повторно.
+**Большие ящики.** Список показывает по 100 строк. Поиск по тексту на компьютере стал быстрее, а обработка списка требует меньше памяти. Перед резервным копированием и восстановлением OpenMail проверяет свободное место.
 
-[Попробовать без установки](https://openmail.neshtat.ru/) · [Резервные копии](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.21/docs/GUIDE.md#резервные-копии)
+[Попробовать без установки](https://openmail.neshtat.ru/) · [Большие ящики](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.22/docs/GUIDE.md#большие-ящики)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.21/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.21/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.21/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.22/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.22/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.22/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
 ### Что попробовать
 
-- Сохраните черновик в демоящике.
-- В «Настройки → Данные» введите пароль OpenMail и нажмите «Создать резервную копию».
-- Скопируйте архив из `backups` на другой носитель. Сохраните `openmail.key` отдельно.
+- В папке с более чем 100 цепочками перейдите на следующую страницу.
+- Введите номер страницы и нажмите Enter.
+- Найдите письмо с другой страницы через строку поиска.
 
 ### Перед установкой
 
@@ -26,4 +26,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.21) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.21/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.22) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.22/docs/QUALIFICATION.md)

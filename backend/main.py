@@ -1,15 +1,18 @@
+import errno
 import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field, StrictBool
+from pydantic_core import to_json
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -47,7 +50,7 @@ from .db import (
 from .db import messages as m
 from .delivery import custom_login, server
 from .ews import Exchange as EWS
-from .followups import annotate
+from .followups import annotate_batches
 from .intelligence import categories, converse, infer
 from .mail_oauth import options as oauth_options
 from .mail_oauth import router as oauth_router
@@ -714,6 +717,10 @@ def make_backup(b: BackupRequest, request: Request, u=Depends(user)):
         raise HTTPException(409, "Нужен профиль с одним аккаунтом и актуальным паролем.")
     except HTTPException:
         raise
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(507, "Недостаточно места для копии. Освободите место и повторите.")
+        raise HTTPException(500, "Копия не создана. Проверьте доступ к папке.")
     except Exception:
         raise HTTPException(500, "Копия не создана. Проверьте свободное место и доступ к папке.")
     finally:
@@ -825,21 +832,29 @@ def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
 def mail(id: str, u=Depends(user)):
     with engine.connect() as c:
         box = account(c, id, u)
-        rows = [
-            dict(r)
-            for r in c.execute(
-                select(
-                    *(col for col in m.c if col.name not in ("folder", "unread")),
-                    m.c.folder.label("source_folder"),
-                    visible_folder.label("folder"),
-                    visible_unread.label("unread"),
-                )
-                .where(m.c.account == id)
-                .order_by(m.c.received.desc(), m.c.id)
-            ).mappings()
-        ]
-        apply_rules(rows, box.rules)
-        return annotate(rows, c.execute(entries(u.id, id)))
+        notes = c.execute(entries(u.id, id)).all()
+        result = c.execute(
+            select(
+                *(col for col in m.c if col.name not in ("folder", "unread")),
+                m.c.folder.label("source_folder"),
+                visible_folder.label("folder"),
+                visible_unread.label("unread"),
+            )
+            .where(m.c.account == id)
+            .order_by(m.c.received.desc(), m.c.id)
+            .execution_options(yield_per=256)
+        ).mappings()
+        batches = ([dict(row) for row in batch] for batch in result.partitions(256))
+        # Release the database connection before serving slow clients.
+        output = BytesIO()
+        output.write(b"[")
+        for rows in annotate_batches(batches, notes):
+            apply_rules(rows, box.rules)
+            if output.tell() > 1:
+                output.write(b",")
+            output.write(to_json(rows)[1:-1])
+        output.write(b"]")
+        return Response(output.getvalue(), media_type="application/json")
 
 
 def source(c, id, u):

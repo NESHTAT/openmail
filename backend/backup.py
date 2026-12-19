@@ -1,7 +1,9 @@
 """Desktop snapshots. Only a fresh profile can consume a restore file."""
 
+import errno
 import os
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -71,6 +73,11 @@ class ProfileChanged(Exception):
     pass
 
 
+def require_space(state, size):
+    if shutil.disk_usage(state).free < size + BLOCK:
+        raise OSError(errno.ENOSPC, "Not enough space for a safe copy")
+
+
 def clear_access(db):
     for table in ("sessions", "codes", "oauth_requests", "limits"):
         db.execute(f"DELETE FROM {table}")
@@ -79,6 +86,8 @@ def clear_access(db):
 def snapshot(state: Path, owner, password_hash, key):
     if (state / "openmail.key").read_bytes().strip() != key:
         raise ValueError("Profile key changed")
+    # The temporary snapshot and sealed archive coexist until verification.
+    require_space(state, 2 * (state / "mail.sqlite").stat().st_size)
     folder = state / "backups"
     folder.mkdir(mode=0o700, exist_ok=True)
     name = f"OpenMail-{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(4)}.openmail"
@@ -114,6 +123,7 @@ def restore(state: Path):
     if any(state.glob("mail.sqlite*")):
         raise FileExistsError("Restore requires an empty profile")
     key = (state / "openmail.key").read_bytes().strip()
+    require_space(state, archive.stat().st_size)
     with TemporaryDirectory(dir=state) as temp:
         copy = Path(temp) / "restored.sqlite"
         with copy.open("xb") as output:

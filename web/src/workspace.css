@@ -1422,3 +1422,29 @@ body:has(.shell, .boot) {
   color: var(--blue);
   font-size: 13px;
 }
+.mail-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding: 4px 10px;
+}
+.mail-pages small {
+  font-variant-numeric: tabular-nums;
+}
+.mail-pages form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mail-pages input {
+  width: 72px;
+  margin: 0;
+  padding: 5px;
+  text-align: center;
+}
+.mail-pages svg {
+  width: 17px;
+  height: 17px;
+}

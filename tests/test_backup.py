@@ -1,6 +1,8 @@
+import errno
 import shutil
 import sqlite3
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -45,6 +47,17 @@ def test_desktop_recovery(register, tmp_path, monkeypatch):
     assert result.is_success
     archive = tmp_path / "backups" / result.json()["name"]
     assert b"private-draft" not in archive.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+        assert client.post("/api/backup", json=password).status_code == 507
+    with monkeypatch.context() as patch:
+
+        def full(_):
+            raise OSError(errno.ENOSPC, "disk full")
+
+        patch.setattr(backup.os, "fsync", full)
+        assert client.post("/api/backup", json=password).status_code == 507
+        assert list((tmp_path / "backups").iterdir()) == [archive]
     register[0]("other@example.org")
     copy_db()
     assert client.post("/api/backup", json=password).status_code == 409
@@ -65,6 +78,11 @@ def test_desktop_recovery(register, tmp_path, monkeypatch):
         backup.restore(fresh)
     assert not target.exists()
     shutil.copyfile(archive, source)
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+        with pytest.raises(OSError) as exc:
+            backup.restore(fresh)
+        assert exc.value.errno == errno.ENOSPC and not target.exists() and source.exists()
     backup.restore(fresh)
     with closing(sqlite3.connect(target)) as db:
         assert db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)

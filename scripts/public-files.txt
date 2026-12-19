@@ -76,6 +76,7 @@ migrations/versions/04c09f629aed_ews_smtp.py
 migrations/versions/57abc1f42e04_local_actions.py
 migrations/versions/71e8a12bc013_schedule.py
 migrations/versions/87b40a092ea6_pixel.py
+migrations/versions/91dc42c8089a_mail_order.py
 migrations/versions/2fd64199c770_mail_oauth.py
 migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py
@@ -95,6 +96,7 @@ scripts/build_desktop.py
 scripts/build_mac.py
 scripts/build_window.py
 scripts/check-fast.sh
+scripts/benchmark_mail.py
 scripts/check_panel.py
 scripts/check_upgrade.py
 scripts/check_parser.py
