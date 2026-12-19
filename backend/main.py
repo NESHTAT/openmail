@@ -13,10 +13,12 @@ from pydantic import BaseModel, EmailStr, Field, StrictBool
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import backup
 from .agent import chat, contact_report, mailbox_report, project_name, project_report
 from .attachments import DEMO_NAME, DEMO_SCAN
 from .attachments import router as attachment_router
-from .auth import cipher, now, router, throttle, user
+from .auth import cipher, now, router, throttle, user, verify
+from .auth import key as profile_key
 from .calendar import calendar_rows
 from .calendar import router as calendar_router
 from .compose import router as compose_router
@@ -31,7 +33,17 @@ from .connector import (
     suggested_host,
 )
 from .db import accounts as a
-from .db import documents, engine, events, letters, memory, projects, visible_folder, visible_unread
+from .db import (
+    documents,
+    engine,
+    events,
+    letters,
+    memory,
+    projects,
+    users,
+    visible_folder,
+    visible_unread,
+)
 from .db import messages as m
 from .delivery import custom_login, server
 from .ews import Exchange as EWS
@@ -678,6 +690,34 @@ def renew(id: str, b: Credential, request: Request, u=Depends(user)):
                 state="В очереди",
             )
         )
+
+
+class BackupRequest(BaseModel, extra="forbid"):
+    password: str = Field(max_length=256)
+
+
+@app.post("/api/backup")
+def make_backup(b: BackupRequest, request: Request, u=Depends(user)):
+    state = getattr(app.state, "profile", None)
+    if not state or not getattr(app.state, "desktop", False):
+        raise HTTPException(404)
+    throttle(request, u.email, "backup")
+    if not backup.busy.acquire(blocking=False):
+        raise HTTPException(409, "Копия уже создаётся.")
+    try:
+        with engine.connect() as c:
+            hashed = c.scalar(select(users.c.password).where(users.c.id == u.id))
+        if not hashed or not verify(hashed, b.password):
+            raise HTTPException(403, "Проверьте пароль OpenMail.")
+        return {"name": backup.snapshot(state, u.id, hashed, profile_key)}
+    except backup.ProfileChanged:
+        raise HTTPException(409, "Нужен профиль с одним аккаунтом и актуальным паролем.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(500, "Копия не создана. Проверьте свободное место и доступ к папке.")
+    finally:
+        backup.busy.release()
 
 
 @app.post("/api/reconnect")

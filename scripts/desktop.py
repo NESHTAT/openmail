@@ -13,6 +13,7 @@ from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
 
+from backend.backup import restore
 from backend.connector import PROVIDERS
 
 
@@ -34,6 +35,7 @@ def main():
     state.mkdir(parents=True, exist_ok=True)
     key = state / "openmail.key"
     db = state / "mail.sqlite"
+    restore(state)
     if not key.exists():
         if db.exists():
             sys.exit(f"Восстановите {key} из резервной копии.")
@@ -55,6 +57,7 @@ def main():
     from backend.worker import run
 
     app.state.desktop = True
+    app.state.profile = state
     port = int(os.getenv("OPENMAIL_PORT", "18082"))
     server = uvicorn.Server(
         uvicorn.Config(
