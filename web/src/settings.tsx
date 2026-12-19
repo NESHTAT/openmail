@@ -31,6 +31,85 @@ const sections = [
   ["Данные", Database],
 ] as const;
 
+function BackupSettings() {
+  const [busy, lock] = useState(false);
+  const [name, saved] = useState("");
+  const [error, warn] = useState("");
+  async function create(form: HTMLFormElement) {
+    if (busy) return;
+    const password = new FormData(form).get("password");
+    form.reset();
+    lock(true);
+    saved("");
+    warn("");
+    try {
+      saved((await api("backup", { password })).name);
+    } catch (e) {
+      warn(e instanceof Error ? e.message : "Не удалось создать копию.");
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <>
+      <h2>Резервная копия на компьютере</h2>
+      <div className="pref-panel">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create(e.currentTarget);
+          }}
+        >
+          <p>
+            Для профиля с одним аккаунтом. Сохраняет базу всех ящиков, включая
+            письма, черновики и настройки Пикселя. Дождитесь сохранения правок.
+          </p>
+          <label>
+            Пароль OpenMail
+            <input
+              required
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              disabled={busy}
+            />
+          </label>
+          <button className="primary" disabled={busy}>
+            {busy ? "Создаю и проверяю…" : "Создать резервную копию"}
+          </button>
+          {error && <p role="alert">{error}</p>}
+          {name && (
+            <p role="status">
+              Готово: backups/{name}. Перенесите архив на другой носитель.
+              Сохраните openmail.key отдельно — без него восстановление
+              невозможно.
+            </p>
+          )}
+          <details>
+            <summary>Где найти копию и как восстановить?</summary>
+            <p>
+              Папка OpenMail: на Mac — ~/Library/Application Support/OpenMail, в
+              Windows — %LOCALAPPDATA%/OpenMail, в Linux —
+              $XDG_DATA_HOME/OpenMail или ~/.local/share/OpenMail. Архивы
+              находятся в backups, ключ openmail.key — рядом с папкой backups.
+            </p>
+            <p>
+              Полностью завершите OpenMail. Переименуйте прежнюю папку, создайте
+              пустую на её месте. Скопируйте туда ключ и архив, назвав архив
+              restore.openmail. Запустите приложение и войдите с паролем на
+              момент копирования.
+            </p>
+            <p>
+              Старая очередь не отправится автоматически. Сверьте «Исходящие» с
+              почтовым сервером. Копии сохраняются до ручного удаления.
+            </p>
+          </details>
+        </form>
+      </div>
+    </>
+  );
+}
+
 function SmtpSettings({ box }: { box: Me["accounts"][number] }) {
   const [busy, lock] = useState(false);
   const [error, warn] = useState("");
@@ -494,6 +573,7 @@ export function Settings({
           )}
           {section === "Данные" && (
             <>
+              {me.desktop && <BackupSettings />}
               <h2>Экспорт</h2>
               <div className="pref-panel">
                 <div className="pref-row">
@@ -522,7 +602,8 @@ export function Settings({
                 >
                   <p>
                     Локальные данные всех ящиков будут удалены навсегда. Письма
-                    на почтовых серверах сохранятся.
+                    на почтовых серверах сохранятся. Созданные ранее копии нужно
+                    удалить отдельно.
                   </p>
                   <label>
                     Текущий пароль

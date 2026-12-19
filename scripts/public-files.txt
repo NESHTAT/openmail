@@ -19,6 +19,7 @@ backend/__init__.py
 backend/agent.py
 backend/attachments.py
 backend/auth.py
+backend/backup.py
 backend/calendar.py
 backend/compose.py
 backend/delivery.py
@@ -133,6 +134,7 @@ tests/test_contacts.py
 tests/test_documents.py
 tests/test_followups.py
 tests/test_imap.py
+tests/test_backup.py
 tests/test_login_change.py
 tests/test_mail_oauth.py
 tests/test_memory.py

@@ -1,14 +1,80 @@
 """Verify that the shipped ZIP starts with a clean, offline profile."""
 
 import os
+import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
-import time
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from zipfile import ZipFile
 
 import httpx
+
+
+@contextmanager
+def running(executable, env):
+    proc = subprocess.Popen(
+        [str(executable), "--managed"],
+        cwd=executable.parent,
+        env=env,
+        start_new_session=os.name != "nt",
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        timeout = threading.Timer(60, proc.kill)
+        timeout.start()
+        try:
+            ready = proc.stdout.readline()
+        finally:
+            timeout.cancel()
+        if not ready.startswith(b"OpenMail: http://localhost:18188/"):
+            raise RuntimeError("Desktop startup failed")
+        yield
+    finally:
+        if proc.poll() is None:
+            proc.stdin.close()
+            proc.wait(timeout=20)
+
+
+def recovery(executable, env, profile):
+    credentials = dict(email="fixture@example.org", password=secrets.token_urlsafe(24))
+    with httpx.Client(
+        base_url="http://127.0.0.1:18188", trust_env=False, headers={"X-OpenMail": "1"}, timeout=30
+    ) as client:
+        with running(executable, env):
+            assert client.get("/api/health").raise_for_status().json() == {"ok": True}
+            assert client.get("/api/me").status_code == 401
+            assert "OpenMail" in client.get("/", follow_redirects=True).raise_for_status().text
+            client.post("/api/auth", json=dict(action="register", **credentials)).raise_for_status()
+            box = client.post("/api/accounts", json={"demo": True}).raise_for_status().json()
+            path = "/api/mail/" + box
+            message = client.get(path).raise_for_status().json()[0]
+            client.post(
+                "/api/message/" + message["id"],
+                json={"draft": "Проверка восстановления", "previous_draft": ""},
+            ).raise_for_status()
+            name = (
+                client.post("/api/backup", json={"password": credentials["password"]})
+                .raise_for_status()
+                .json()["name"]
+            )
+        (key,) = profile.rglob("openmail.key")
+        state = key.parent
+        old = state.with_name("Original")
+        state.rename(old)
+        state.mkdir()
+        shutil.copyfile(old / "openmail.key", key)
+        shutil.copyfile(old / "backups" / name, state / "restore.openmail")
+        with running(executable, env):
+            assert client.get("/api/me").status_code == 401
+            client.post("/api/auth", json=dict(action="login", **credentials)).raise_for_status()
+            assert (
+                client.get(path).raise_for_status().json()[0]["draft"] == "Проверка восстановления"
+            )
 
 
 def main():
@@ -79,33 +145,9 @@ def main():
             "XDG_DATA_HOME",
         ):
             env[key] = str(profile)
-        env.update(OPENMAIL_NO_BROWSER="1", OPENMAIL_PORT="18188", IMAP_HOSTS="")
-        proc = subprocess.Popen(
-            [str(executable), "--managed"],
-            cwd=executable.parent,
-            env=env,
-            start_new_session=os.name != "nt",
-            stdin=subprocess.PIPE,
-        )
-        try:
-            with httpx.Client(base_url="http://127.0.0.1:18188", trust_env=False) as client:
-                deadline = time.monotonic() + 60
-                while True:
-                    if proc.poll() is not None or time.monotonic() > deadline:
-                        raise RuntimeError("Desktop startup failed")
-                    try:
-                        health = client.get("/api/health")
-                        break
-                    except httpx.ConnectError:
-                        time.sleep(0.5)
-                assert health.raise_for_status().json() == {"ok": True}
-                assert client.get("/api/me").status_code == 401
-                assert "OpenMail" in client.get("/", follow_redirects=True).raise_for_status().text
-                print(f"{archive.name}: startup, UI and session checks passed")
-        finally:
-            if proc.poll() is None:
-                proc.stdin.close()
-                proc.wait(timeout=20)
+        env.update(OPENMAIL_NO_BROWSER="1", OPENMAIL_PORT="18188", IMAP_HOSTS="", OTP_SMTP_HOST="")
+        recovery(executable, env, profile)
+        print(f"{archive.name}: startup, UI, session and backup recovery passed")
         if sys.platform != "darwin":
             if sys.platform == "linux" and "--installed" in sys.argv:
                 launcher = "/opt/OpenMail/OpenMail"
