@@ -20,6 +20,7 @@ jobs:
       - run: uv run ruff check backend tests scripts migrations
       - run: uv run pytest -q
       - run: uv run python -m scripts.evaluate
+      - run: uv run python -m scripts.evaluate --extra
       - run: npm --prefix web ci
       - run: python3 scripts/configure.py
       - name: Use a clean Docker configuration for public images
