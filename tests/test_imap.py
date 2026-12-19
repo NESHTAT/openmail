@@ -59,6 +59,9 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
                     + data
                     + b")\r\n"
                 )
+                if int(cmd.split()[2]) == state.get("disconnect_uid"):
+                    self.wfile.write(reply[: -len(data) // 2])
+                    return
             elif cmd == b"LOGOUT":
                 self.wfile.write(b"* BYE closing\r\n" + tag + b" OK done\r\n")
                 return
@@ -205,6 +208,34 @@ def test_reconnect_after_interruption(stand, register, monkeypatch):
     assert worker.tick()
     assert c.post(path).json() == {"queued": 0}
     assert not worker.tick()
+
+
+def test_disconnect_mid_download_preserves_snapshot(stand, register):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    path = "/api/mail/" + box
+    assert worker.tick()
+    mid = c.get(path).json()[0]["id"]
+    c.post("/api/message/" + mid, json={"draft": "Ответ", "previous_draft": ""}).raise_for_status()
+    before = c.get(path).json()
+    stand.update(ids=[1, 2, 3, 4], flags=b"\\Seen", disconnect_uid=4)
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    assert worker.tick()
+    assert c.get(path).json() == before
+    assert stand["reads"] == 4
+    with engine.begin() as db:
+        row = db.execute(select(accounts)).one()
+        assert row.errors == 1 and row.lease is None and row.due > worker.now()
+        db.execute(accounts.update().values(due=0))
+    del stand["disconnect_uid"]
+    assert worker.tick()
+    after = c.get(path).json()
+    assert sorted(m["uid"] for m in after) == [1, 2, 3, 4]
+    assert all(not m["unread"] for m in after)
+    assert next(m for m in after if m["id"] == mid)["draft"] == "Ответ"
 
 
 def test_sync_over_tls(stand, register):

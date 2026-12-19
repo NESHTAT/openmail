@@ -1,10 +1,12 @@
 """Self-contained desktop launcher. Keep user data outside the extracted runtime."""
 
 import os
+import sqlite3
 import sys
 import threading
 import time
 import webbrowser
+from contextlib import closing
 from pathlib import Path
 
 import certifi
@@ -27,12 +29,44 @@ def data_dir():
     return root / "OpenMail"
 
 
+def lock_profile(state):
+    # Keep the descriptor open until process exit, including worker shutdown.
+    # Never unlink the file: another process may already be locking its inode.
+    fd = os.open(state / "engine.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        sys.exit("OpenMail: профиль занят или недоступен.")
+
+
+def recover_interrupted(db):
+    # Only the exclusive desktop engine can know that no sender is still alive.
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            """UPDATE letters SET delivery='unknown', revision=revision+1,
+               scheduled_at=NULL, scheduled_route=NULL WHERE delivery='sending'"""
+        )
+        conn.execute(
+            """UPDATE accounts SET lease=NULL, due=0, state='В очереди'
+               WHERE lease IS NOT NULL"""
+        )
+
+
 def main():
     os.umask(0o077)
     managed = "--managed" in sys.argv
     os.chdir(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     state = data_dir()
     state.mkdir(parents=True, exist_ok=True)
+    lock_profile(state)
     key = state / "openmail.key"
     db = state / "mail.sqlite"
     restore(state)
@@ -53,6 +87,7 @@ def main():
     os.environ["OPENMAIL_DESKTOP_CUSTOM_IMAP"] = "0" if "IMAP_HOSTS" in os.environ else "1"
     os.environ.setdefault("IMAP_HOSTS", ",".join(PROVIDERS))
     command.upgrade(Config("alembic.ini"), "head")
+    recover_interrupted(db)
     from backend.main import app
     from backend.worker import run
 
