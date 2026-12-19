@@ -131,6 +131,7 @@ tests/conftest.py
 tests/PanelCheck.swift
 tests/UpdateCheck.m
 tests/corpus.json
+tests/corpus_extra.json
 tests/test_calendar.py
 tests/test_compose.py
 tests/test_delivery.py

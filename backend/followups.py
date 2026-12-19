@@ -8,6 +8,7 @@ from functools import lru_cache
 from sqlalchemy import case, select
 
 from .db import accounts, messages, visible_folder
+from .intelligence import AUTO, HISTORY
 from .memory import entries
 
 PROMISE = re.compile(
@@ -22,19 +23,9 @@ UNCERTAIN = re.compile(
     r"if|not|maybe|won['’]t)\b|[?«»“”\"]",
     re.I,
 )
-HISTORY = re.compile(
-    r"^(?:on .{1,500} wrote:|.{1,500} (?:на)?писал[аи]?:|[- ]*(?:original message|"
-    r"исходное сообщение|пересылаемое сообщение|forwarded message)|от кого:|от:|from:|--$)",
-    re.I,
-)
 REQUEST = re.compile(
     r"\?|\b(?:прошу|пришлите|уточните|подтвердите|сообщите|"
     r"проверьте|согласуйте|жду ответа|дайте знать|please|could you)\b",
-    re.I,
-)
-AUTO = re.compile(
-    r"^(?:re:\s*)?(?:автоответ|автоматический ответ|out of office|"
-    r"automatic reply|delivery status notification|undeliverable)",
     re.I,
 )
 
