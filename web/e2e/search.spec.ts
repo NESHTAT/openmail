@@ -24,7 +24,14 @@ test("Быстрый поиск: команды, контакты, файлы и
     expect((await post("accounts", { demo: true })).ok()).toBeTruthy();
     await test.step("Страницы списка и поиск за пределами первой сотни", async () => {
       await page.route("**/api/mail/*", async (route) => {
-        const [row] = await (await route.fetch()).json();
+        const [row] = await (
+          await route.fetch({
+            headers: {
+              ...route.request().headers(),
+              accept: "application/json",
+            },
+          })
+        ).json();
         await route.fulfill({
           json: Array.from({ length: 205 }, (_, i) => ({
             ...row,

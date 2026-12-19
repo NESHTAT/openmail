@@ -21,13 +21,14 @@ const sections = {
   Договорённости: Bookmark,
 };
 
-export function search(mail: Message[], terms: string[]) {
+export function search(mail: Message[], project: Project) {
   return mail.filter((m) => {
     if (!["INBOX", "SENT", "ARCHIVE"].includes(m.folder)) return false;
+    if (m.body === undefined) return m.project_ids?.includes(project.id);
     const text = [m.subject, m.sender, m.recipients, ...m.files, m.body]
       .join("\n")
       .toLowerCase();
-    return terms.some((term) => text.includes(term));
+    return project.terms.some((term) => text.includes(term));
   });
 }
 
@@ -65,7 +66,7 @@ export function Projects({
   const current = projects.find((p) => p.id === selected) ?? projects[0];
   const source = editing === "new" ? null : editing;
   const rows = useMemo(
-    () => (current ? search(mail, current.terms) : []),
+    () => (current ? search(mail, current) : []),
     [mail, current],
   );
   function display(id: string) {

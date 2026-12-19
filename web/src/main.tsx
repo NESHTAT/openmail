@@ -13,6 +13,7 @@ import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
 import { QuickSearch } from "./quick-search";
+import { listMail, useBodyHits } from "./mail-list";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
 import { Composer, useLetters, deliveryLabels, type Source } from "./compose";
@@ -116,7 +117,8 @@ export type Message = {
   sender: string;
   subject: string;
   recipients: string;
-  body: string;
+  body?: string;
+  project_ids?: string[];
   thread: string;
   received: number;
   files: string[];
@@ -770,6 +772,11 @@ function useDrafts(email: string) {
       if (pending.current.get(id) !== d) return;
       d.base = text;
       const queryKey = ["mail", email, d.account];
+      if (!client.getQueryData(queryKey) && client.isFetching({ queryKey }))
+        await client.fetchQuery({
+          queryKey,
+          queryFn: ({ signal }) => listMail(d.account, signal),
+        });
       await client.cancelQueries({ queryKey });
       client.setQueryData<Message[]>(queryKey, (rows) =>
         rows?.map((row) => (row.id === id ? { ...row, draft: text } : row)),
@@ -830,6 +837,15 @@ function Reader({
   const { run, busy } = useAction();
   const edit = (b: unknown) => run(() => api("message/" + m.id, b));
   const pending = drafts.get(m.id);
+  const detail = useQuery<{ body: string }>({
+    queryKey: ["message-body", me.email, m.account, m.id],
+    queryFn: ({ signal }) => api("message/" + m.id, undefined, signal),
+    enabled: m.body === undefined,
+    refetchInterval: false,
+    gcTime: 0,
+    staleTime: Infinity,
+  });
+  const body = m.body ?? detail.data?.body;
   const pixel = usePixel(m.account);
   const tone = preferred(pixel.data, contactKey(m.contacts));
   const draft = pending?.text ?? m.draft ?? "";
@@ -858,7 +874,9 @@ function Reader({
                       })
                     : "Без даты"}
                 </small>
-                <span>{t.body.slice(0, 100) || t.subject}</span>
+                <span>
+                  {(t.body ?? t.analysis.summary)?.slice(0, 100) || t.subject}
+                </span>
               </button>
             ))}
           </details>
@@ -889,7 +907,15 @@ function Reader({
             Переслать
           </button>
         </div>
-        <div className="body">{m.body}</div>
+        {body !== undefined ? (
+          <div className="body">{body}</div>
+        ) : detail.isError ? (
+          <button onClick={() => detail.refetch()}>
+            Загрузить текст заново
+          </button>
+        ) : (
+          <p role="status">Открываю письмо…</p>
+        )}
         {!!x.promises?.length && (
           <section className="promise-review">
             <strong>Возможные обещания · проверьте</strong>
@@ -901,8 +927,12 @@ function Reader({
             ))}
           </section>
         )}
-        <Remember message={m.id} source={m.body} />
-        <AddEvent message={m.id} subject={m.subject} body={m.body} />
+        {body !== undefined && (
+          <>
+            <Remember message={m.id} source={body} />
+            <AddEvent message={m.id} subject={m.subject} body={body} />
+          </>
+        )}
         {!!m.files.length && (
           <Attachments
             m={m}
@@ -1133,15 +1163,26 @@ function Workspace({
   briefingRequest: number;
   drafts: ReturnType<typeof useDrafts>;
 }) {
+  const [preview, setPreview] = useState<Message[]>([]);
   const {
-    data: list = [],
+    data: complete,
     isError,
     isLoading,
+    isFetching,
+    refetch,
   } = useQuery<Message[]>({
     queryKey: ["mail", me.email, a.id],
-    queryFn: () => api("mail/" + a.id),
+    queryFn: ({ signal }) =>
+      listMail(a.id, signal, (rows) => {
+        if (!signal.aborted && !client.getQueryData(["mail", me.email, a.id]))
+          setPreview(rows);
+      }),
     refetchInterval: syncing(a) ? 5000 : 60000,
   });
+  const list = complete ?? preview;
+  useEffect(() => {
+    if (complete && preview.length) setPreview([]);
+  }, [complete, preview]);
   const lastSync = useRef(a.last_sync);
   const offline = useOffline() && me.desktop;
   useEffect(() => {
@@ -1188,7 +1229,8 @@ function Workspace({
           .filter((box) => box.id !== a.id)
           .map((box) => ({
             queryKey: ["mail", me.email, box.id],
-            queryFn: (): Promise<Message[]> => api("mail/" + box.id),
+            queryFn: ({ signal }: { signal: AbortSignal }) =>
+              listMail(box.id, signal),
             refetchInterval: syncing(box) ? 5000 : 60000,
           }))
       : [],
@@ -1362,12 +1404,17 @@ function Workspace({
     }
     return grouped;
   }, [mail]);
+  const hits = useBodyHits(
+    unified ? me.accounts.map((box) => box.id) : [a.id],
+    q,
+  );
   const { filtered, heads, matches } = useMemo(() => {
     const needle = q.toLowerCase();
     const filtered = mail.filter(
       (m) =>
         filters[tab]?.(m) &&
         (!needle ||
+          hits.ids?.has(m.id) ||
           [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
             .join(" ")
             .toLowerCase()
@@ -1379,7 +1426,7 @@ function Workspace({
       if (!heads.has(key)) heads.set(key, m);
     }
     return { filtered, heads, matches: Array.from(heads.values()) };
-  }, [mail, tab, filters, q]);
+  }, [mail, tab, filters, q, hits.ids]);
   const loading =
     ((isLoading || extra.some((result) => result.isLoading)) && !mail.length) ||
     (!isError && !mail.length && syncing(a));
@@ -1473,6 +1520,7 @@ function Workspace({
             type="search"
             aria-label="Поиск по почте"
             placeholder="Поиск по почте"
+            maxLength={500}
             value={q}
             onFocus={() => {
               setTool("");
@@ -1508,6 +1556,7 @@ function Workspace({
       </header>
       {quick && (
         <QuickSearch
+          account={a.id}
           mail={list}
           mailbox={a.login || "Демоящик"}
           loading={isLoading}
@@ -1641,6 +1690,26 @@ function Workspace({
                   : extra.some((item) => item.isLoading)
                     ? "Загружаю ящики…"
                     : `Входящие · ящиков: ${me.accounts.length}`}
+              </small>
+            )}
+            {!complete && preview.length > 0 && isFetching && (
+              <small className="feed-status" role="status">
+                Загружаю остальные письма…
+              </small>
+            )}
+            {isError && mail.length > 0 && (
+              <button onClick={() => refetch()}>
+                Обновить неполный список
+              </button>
+            )}
+            {hits.pending && (
+              <small className="feed-status" role="status">
+                Ищу в тексте писем…
+              </small>
+            )}
+            {hits.failed && (
+              <small className="feed-status" role="alert">
+                Поиск по тексту недоступен
               </small>
             )}
             <div className="letters" key={`${tab}:${loading}:${pageIndex}`}>
@@ -1782,7 +1851,7 @@ function Workspace({
                       </div>
                     </button>
                   ))
-              ) : standalone.length ? null : (
+              ) : standalone.length || hits.pending ? null : (
                 <div className="empty">
                   <Inbox />
                   {folder && !q

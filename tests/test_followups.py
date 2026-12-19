@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 from backend.db import engine, messages
@@ -43,6 +44,36 @@ def test_mail_tracks_replies_across_batches(register):
     assert [r["uid"] for r in rows] == list(range(300, -1, -1))
     assert rows[-2]["analysis"]["reply"]
     assert not rows[-1]["analysis"]["reply"]
+    stream = c.get("/api/mail/" + box, headers={"Accept": "application/x-ndjson"})
+    first, second, end = map(json.loads, stream.content.split(b"\n")[:-1])
+    assert len(first) == 256 and end is None
+    assert [r["id"] for r in (first + second)[-301:]] == [r["id"] for r in rows]
+    assert not second[-1]["analysis"]["reply"]
+    assert all("body" not in row for row in first + second)
+
+
+def test_body_search_and_read_are_private(register):
+    create, _ = register
+    c, other = create(), create("other@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    mid = c.get("/api/mail/" + box).json()[0]["id"]
+    with engine.begin() as db:
+        db.execute(
+            messages.update().where(messages.c.id == mid).values(body="Открыть отчёт за декабрь")
+        )
+    url = "/api/body-matches/" + box
+    detail = "/api/message/" + mid
+    assert c.post(url, json={"text": "ОТЧЕТ"}).json() == []
+    assert c.post(url, json={"text": "ОТЧЕТ", "quick": True}).json() == [mid]
+    assert c.get(detail).json() == {"body": "Открыть отчёт за декабрь"}
+    assert (
+        other.get(detail).status_code
+        == other.post(url, json={"text": "декабрь"}).status_code
+        == 404
+    )
+    assert (
+        other.get("/api/mail/" + box, headers={"Accept": "application/x-ndjson"}).status_code == 404
+    )
 
 
 def test_followup_cycle(register, monkeypatch):
