@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CopyPlus, PenLine, Trash2 } from "lucide-react";
 import { api, client, fields } from "./client";
 import type { Message } from "./main";
+import { contactKey, preferred, usePixel, type Tone } from "./pixel";
 
 type Template = { name: string; text: string };
 type Library = { revision: number; signature: string; templates: Template[] };
@@ -12,6 +13,7 @@ type Props = {
   insert: (text: string, replace: boolean) => void;
 };
 const tones = {
+  Кратко: ["", "Спасибо!", "Какие детали важно учесть?", "Есть новости?"],
   Деловой: [
     "Здравствуйте",
     "Спасибо за письмо по теме «{тема}».",
@@ -61,7 +63,16 @@ function LibraryPanel({ message, draft, insert }: Props) {
     refetchOnWindowFocus: false,
   });
   const [choice, choose] = useState("0");
-  const [tone, setTone] = useState<keyof typeof tones>("Деловой");
+  const pixel = usePixel(message.account);
+  const contact = contactKey(message.contacts);
+  const [override, setTone] = useState<{ contact: string; tone: Tone }>();
+  const tone =
+    override?.contact === contact
+      ? override.tone
+      : preferred(pixel.data, contact);
+  const personal = pixel.data?.contacts.find(
+    (item) => item.contact === contact,
+  );
   const [editing, edit] = useState<"new" | "edit" | "signature">();
   const [busy, wait] = useState(false);
   const [status, notify] = useState("");
@@ -78,7 +89,11 @@ function LibraryPanel({ message, draft, insert }: Props) {
   const names = Object.values(message.contacts ?? {});
   const name = names.length === 1 ? names[0].trim().split(/\s+/)[0] : "";
   const style = tones[tone];
-  const greeting = style[0] + (name ? ", " + name : "") + "!";
+  const greeting = style[0]
+    ? style[0] +
+      (name && pixel.data?.by_name !== false ? ", " + name : "") +
+      "!"
+    : "";
   const subject = message.subject.trim() || "Без темы";
   const text = custom?.text ?? style[[2, 1, 3][Number(choice)] ?? 2];
   const filled = text.replace(/\{(имя|тема)\}/g, (_, key) =>
@@ -238,7 +253,9 @@ function LibraryPanel({ message, draft, insert }: Props) {
               <select
                 aria-label="Стиль ответа"
                 value={tone}
-                onChange={(e) => setTone(e.target.value as keyof typeof tones)}
+                onChange={(e) =>
+                  setTone({ contact, tone: e.target.value as Tone })
+                }
               >
                 {Object.keys(tones).map((t) => (
                   <option key={t}>{t}</option>
@@ -246,6 +263,49 @@ function LibraryPanel({ message, draft, insert }: Props) {
               </select>
             )}
           </div>
+          {!custom && pixel.data && (
+            <>
+              <small>
+                Стиль ящика: {pixel.data.tone}
+                {contact
+                  ? ` · ${contact.includes("@") ? contact : names[0]}: ${personal?.tone ?? "как у ящика"}`
+                  : ""}
+              </small>
+              <div className="reply-actions">
+                <button
+                  disabled={pixel.busy || tone === pixel.data.tone}
+                  onClick={() => pixel.save({ tone })}
+                >
+                  Запомнить для ящика
+                </button>
+                {contact && (
+                  <button
+                    disabled={pixel.busy || personal?.tone === tone}
+                    onClick={() => pixel.remember(contact, tone)}
+                  >
+                    Запомнить для контакта
+                  </button>
+                )}
+                {personal && (
+                  <button
+                    disabled={pixel.busy}
+                    onClick={() => {
+                      setTone(undefined);
+                      void pixel.remember(contact);
+                    }}
+                  >
+                    Забыть стиль контакта
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {pixel.error && <small role="alert">{pixel.error}</small>}
+          {pixel.isError && (
+            <button onClick={() => pixel.refetch()}>
+              Загрузить стиль заново
+            </button>
+          )}
           <small>Предпросмотр · локально</small>
           <div className="reply-preview">{preview}</div>
           {custom && !name && text.includes("{имя}") && (

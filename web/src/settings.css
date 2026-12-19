@@ -473,3 +473,18 @@
 .smtp-settings select {
   width: 100%;
 }
+.pixel-mailbox {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.pixel-profile .pref-row > div {
+  overflow-wrap: anywhere;
+}
+.pixel-profile button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--tint);
+}
+.pixel-profile .demo-name {
+  text-transform: capitalize;
+}

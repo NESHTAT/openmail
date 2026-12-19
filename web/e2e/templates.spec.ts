@@ -29,6 +29,42 @@ test("Быстрые ответы: персонализация, подпись 
     await click("Шаблоны и подпись");
     await page.getByLabel("Стиль ответа").selectOption("Дружелюбный");
     await expect(page.locator(".reply-preview")).toContainText("Привет, Анна!");
+    await click("Запомнить для контакта");
+    await expect(page.locator(".reply-library")).toContainText(
+      "Анна Мирова: Дружелюбный",
+    );
+    await page.reload();
+    await click("Шаблоны и подпись");
+    await expect(page.locator(".reply-preview")).toContainText("Привет, Анна!");
+    await click("Настройки");
+    await click("Ассистент");
+    await page
+      .getByLabel("Стиль ящика", { exact: true })
+      .selectOption("Кратко");
+    await expect(page.getByLabel("Стиль ящика", { exact: true })).toHaveValue(
+      "Кратко",
+    );
+    await click("Обращаться по имени");
+    await expect(
+      page.getByRole("button", { name: "Обращаться по имени" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await click("Назад");
+    await click("Шаблоны и подпись");
+    await expect(page.locator(".reply-preview")).toContainText("Привет!");
+    await click("Забыть стиль контакта");
+    await expect(page.locator(".reply-preview")).toHaveText(
+      "Какие детали важно учесть?",
+    );
+    await click("Настройки");
+    await click("Ассистент");
+    page.once("dialog", (dialog) => dialog.accept());
+    await click("Сбросить стили");
+    await expect(page.getByLabel("Стиль ящика", { exact: true })).toHaveValue(
+      "Деловой",
+    );
+    await click("Назад");
+    await click("Шаблоны и подпись");
+    await page.getByLabel("Стиль ответа").selectOption("Дружелюбный");
     await click("Подпись ящика");
     await page.getByLabel("Подпись ящика").fill("С уважением, команда");
     await click("Сохранить подпись");

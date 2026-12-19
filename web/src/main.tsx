@@ -8,6 +8,7 @@ import { Actions, useSelection } from "./organize";
 import { Preview } from "./preview";
 import { Settings } from "./settings";
 import { initAppearance } from "./appearance";
+import { contactKey, preferred, usePixel } from "./pixel";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
@@ -827,6 +828,8 @@ function Reader({
   const { run, busy } = useAction();
   const edit = (b: unknown) => run(() => api("message/" + m.id, b));
   const pending = drafts.get(m.id);
+  const pixel = usePixel(m.account);
+  const tone = preferred(pixel.data, contactKey(m.contacts));
   const draft = pending?.text ?? m.draft ?? "";
   const set = (text: string) => drafts.update(m, text);
   const { analysis: x } = m;
@@ -1000,7 +1003,7 @@ function Reader({
               if (
                 me.ai.local ||
                 confirm(
-                  `Передать тему, текст этого письма и инструкцию на ${me.ai.base} (${me.ai.model}) для анализа и нового черновика?`,
+                  `Передать тему, текст этого письма, стиль «${f.style}» и инструкцию на ${me.ai.base} (${me.ai.model}) для анализа и нового черновика?`,
                 )
               )
                 run(async () =>
@@ -1016,7 +1019,12 @@ function Reader({
                 );
             }}
           >
-            <select name="style">
+            <select
+              name="style"
+              aria-label="Стиль черновика AI"
+              key={tone}
+              defaultValue={tone === "Деловой" ? "Деловой стиль" : tone}
+            >
               {[
                 "Кратко",
                 "Деловой стиль",
