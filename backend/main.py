@@ -893,6 +893,8 @@ def mail(id: str, request: Request, u=Depends(user)):
             # Read rules and cursor in the same snapshot. Later writes are replayed
             # on the next refresh even if already visible to the streaming query.
             c.exec_driver_sql("BEGIN")
+        elif compact and c.dialect.name == "postgresql":
+            c.execution_options(isolation_level="REPEATABLE READ")
         rules = account(c, id, u).rules
         if compact:
             headers, changes = mail_changes(c, id, request.headers.get("x-mail-cursor", ""))

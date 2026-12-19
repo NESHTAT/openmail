@@ -30,6 +30,7 @@ jobs:
         env:
           IMAP_HOSTS: imap.gmail.com,outlook.office365.com
       - run: docker compose exec -T api alembic check
+      - run: docker compose exec -T api python - < scripts/check_server_log.py
       - run: uv run python -m scripts.check_parser
       - run: npx playwright install --with-deps chromium --only-shell
         working-directory: web

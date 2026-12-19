@@ -79,6 +79,7 @@ migrations/versions/71e8a12bc013_schedule.py
 migrations/versions/87b40a092ea6_pixel.py
 migrations/versions/91dc42c8089a_mail_order.py
 migrations/versions/ab86c524ce17_mail_log.py
+migrations/versions/ce5ac4b705d2_server_log.py
 migrations/versions/2fd64199c770_mail_oauth.py
 migrations/versions/3b24d6c1277d_initial.py
 migrations/versions/48e7342a2f79_folder_sync.py
@@ -102,6 +103,7 @@ scripts/benchmark_mail.py
 scripts/check_panel.py
 scripts/check_upgrade.py
 scripts/check_parser.py
+scripts/check_server_log.py
 scripts/configure.py
 scripts/desktop.py
 scripts/evaluate.py

@@ -19,9 +19,17 @@ test("Папки, цепочка и общая лента изолируют я�
       headers,
       data: { demo: true },
     });
-    const mail = await (
-      await page.request.get(origin + "/api/mail/" + (await box.json()))
-    ).json();
+    const url = origin + "/api/mail/" + (await box.json());
+    const mail = await (await page.request.get(url)).json();
+    const compact = { Accept: "application/x-ndjson" };
+    const initial = await page.request.get(url, { headers: compact });
+    const cursor = initial.headers()["x-mail-cursor"];
+    expect(cursor).toMatch(/^\d+$/);
+    const refresh = () =>
+      page.request.get(url, {
+        headers: { ...compact, "X-Mail-Cursor": cursor },
+      });
+    expect((await refresh()).status()).toBe(204);
     await page.route("**/api/me", async (route) => {
       const data = await (await route.fetch()).json();
       data.accounts.push({
@@ -49,6 +57,13 @@ test("Папки, цепочка и общая лента изолируют я�
     await sidebar.getByLabel("Отправленные").click();
     await page.getByText("Показать пример").click();
     await expect(page.locator(".letter")).toHaveCount(1);
+    const delta = (await (await refresh()).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(delta[0].replace).toHaveLength(1);
+    expect(delta.at(-1)).toBeNull();
+    expect(delta[1]).toHaveLength(2);
     await expect(page.locator(".reader h2")).toContainText("Re:");
     await page.locator(".conversation summary").click();
     await page

@@ -15,7 +15,7 @@ from time import perf_counter
 from cryptography.fernet import Fernet
 
 
-def measure(state, size):
+def measure(state, size, stress=False):
     key = Fernet.generate_key()
     (state / "openmail.key").write_bytes(key)
     os.environ.update(
@@ -115,6 +115,25 @@ def measure(state, size):
         stats["delta_ms"] = round((perf_counter() - start) * 1000, 2)
         stats["delta_bytes"] = len(delta.content)
         assert delta.content.count(b'"account":"box"') == 1
+        if stress:
+            headers["X-Mail-Cursor"] = delta.headers["X-Mail-Cursor"]
+            samples = []
+            for i in range(1001):
+                reply = client.get("/api/mail/box", headers=headers)
+                assert reply.status_code == 204 and not reply.content
+                if i % 250 == 0:
+                    rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])
+                    samples.append(round(int(rss) / 1024, 1))
+            stats["idle_rss_mib"] = samples
+            with engine.begin() as db:
+                # Two GiB of synthetic extracted text, no external attachments.
+                db.exec_driver_sql(
+                    """INSERT INTO documents(message,part,sha256,text,version)
+                       SELECT id,0,?,id || printf('%.*c',65504,'a'),'fixture'
+                       FROM messages ORDER BY id LIMIT 32768""",
+                    ("0" * 64,),
+                )
+            stats["database_mib"] = round((state / "mail.sqlite").stat().st_size / 2**20, 1)
     engine.dispose()
     start = perf_counter()
     name = backup.snapshot(state, owner.id, owner.password, key)
@@ -128,14 +147,27 @@ def measure(state, size):
     stats["restore_s"] = round(perf_counter() - start, 3)
     with closing(sqlite3.connect(fresh / "mail.sqlite")) as db:
         assert db.execute("SELECT count(*),max(draft) FROM messages").fetchone() == (size, "Тест")
+        if stress:
+            assert db.execute(
+                """SELECT count(*) FROM documents
+                   WHERE text = message || printf('%.*c',65504,'a')"""
+            ).fetchone() == (32768,)
     print(json.dumps(stats), flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--size", type=int, choices=[10000, 50000, 100000])
+    parser.add_argument(
+        "--stress", action="store_true", help="100k letters, 2 GiB of text; macOS/Linux"
+    )
     args = parser.parse_args()
-    if args.size:
+    if args.stress:
+        with tempfile.TemporaryDirectory() as temp:
+            if sys.platform not in ("darwin", "linux") or shutil.disk_usage(temp).free < 12 * 2**30:
+                parser.error("Stress run requires macOS/Linux and 12 GiB free")
+            measure(Path(temp), 100000, True)
+    elif args.size:
         with tempfile.TemporaryDirectory() as temp:
             measure(Path(temp), args.size)
     else:
