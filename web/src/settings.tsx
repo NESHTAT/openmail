@@ -18,6 +18,7 @@ import {
 import { api, client, fields, useAction } from "./client";
 import { ModelSettings } from "./model-settings";
 import { MailNotifications } from "./notifications";
+import { Appearance } from "./appearance";
 import type { Me } from "./main";
 import "./settings.css";
 
@@ -150,45 +151,49 @@ function SmtpSettings({ box }: { box: Me["accounts"][number] }) {
 
 function Themes() {
   const [theme, set] = useState(localStorage.theme || "system");
+  function choose(id: string) {
+    document.documentElement.dataset.theme = id;
+    set(id);
+    localStorage.theme = id;
+  }
   return (
-    <div className="theme-choices" role="group" aria-label="Тема оформления">
-      {(
-        [
-          ["light", "Светлая", Sun],
-          ["dark", "Тёмная", Moon],
-          ["system", "Системная", Monitor],
-        ] as const
-      ).map(([id, title, Icon]) => (
-        <button
-          key={id}
-          aria-pressed={theme === id}
-          onClick={() => {
-            localStorage.theme = id;
-            document.documentElement.dataset.theme = id;
-            set(id);
-          }}
-        >
-          <div className={"theme-sample " + id} aria-hidden="true">
-            <div>
-              <i />
-              <i />
-              <i />
+    <>
+      <div className="theme-choices" role="group" aria-label="Тема оформления">
+        {(
+          [
+            ["light", "Светлая", Sun],
+            ["dark", "Тёмная", Moon],
+            ["system", "Системная", Monitor],
+          ] as const
+        ).map(([id, title, Icon]) => (
+          <button
+            key={id}
+            aria-pressed={theme === id}
+            onClick={() => choose(id)}
+          >
+            <div className={"theme-sample " + id} aria-hidden="true">
+              <div>
+                <i />
+                <i />
+                <i />
+              </div>
+              <div>
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
             </div>
-            <div>
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-          </div>
-          <span>
-            <Icon />
-            {title}
-            {theme === id && <Check />}
-          </span>
-        </button>
-      ))}
-    </div>
+            <span>
+              <Icon />
+              {title}
+              {theme === id && <Check />}
+            </span>
+          </button>
+        ))}
+      </div>
+      <Appearance resetTheme={() => choose("system")} />
+    </>
   );
 }
 

@@ -7,6 +7,7 @@ import { Sidebar, sectionLabel } from "./sidebar";
 import { Actions, useSelection } from "./organize";
 import { Preview } from "./preview";
 import { Settings } from "./settings";
+import { initAppearance } from "./appearance";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
@@ -137,6 +138,7 @@ export type Message = {
   };
 };
 document.documentElement.dataset.theme = localStorage.theme || "system";
+initAppearance();
 const passwordPages: Record<string, string> = {
   "imap.mail.ru": "https://account.mail.ru/user/2-step-auth/passwords/",
   "imap.gmail.com": "https://myaccount.google.com/apppasswords",
@@ -1698,7 +1700,9 @@ function Workspace({
                         </small>
                       </div>
                       <strong>{m.subject || "Без темы"}</strong>
-                      <span>{m.analysis.summary || m.body}</span>
+                      <span className="mail-snippet">
+                        {m.analysis.summary || m.body}
+                      </span>
                       <div className="tags">
                         {m.rule_category && (
                           <small title={`Правило №${m.rule_position}`}>
