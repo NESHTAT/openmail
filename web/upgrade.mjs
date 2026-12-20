@@ -29,6 +29,28 @@ try {
   await page.reload();
   await expect(draft).toHaveValue(text);
   console.log(`Upgrade: ${phase} update, draft after reload OK`);
+  const reminder = "Здравствуйте!\nКогда можно будет получить исходники?";
+  if (before) {
+    await page
+      .getByRole("navigation", { name: "Боковая панель" })
+      .getByLabel("Отправленные")
+      .click();
+    await page.getByText("Показать пример").click();
+    await expect(page.locator(".reader .body")).toContainText("исходники");
+    await draft.fill(reminder);
+    await expect(page.locator(".compose .primary").last()).toHaveText(
+      "Сохранено",
+    );
+  } else {
+    await click("Ассистент");
+    await click("Кто мне не ответил?");
+    const preview = page.locator(".exchange details");
+    await preview.getByText("Сохранённый черновик").click();
+    await expect(preview.locator("p")).toHaveText(reminder);
+    await preview.getByText("Открыть в редакторе").click();
+    await expect(draft).toHaveValue(reminder);
+    console.log("Upgrade: Pixel retained the saved reminder");
+  }
 } finally {
   await browser.close();
 }
