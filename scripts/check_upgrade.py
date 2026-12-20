@@ -4,14 +4,18 @@ import argparse
 import hashlib
 import os
 import plistlib
+import secrets
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
 from build_mac import PUBLIC_KEY
+from smoke_desktop import running
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -37,6 +41,35 @@ def version(archive, digest):
     ):
         raise ValueError("Unexpected update configuration")
     return int(metadata["CFBundleVersion"]), metadata["CFBundleShortVersionString"]
+
+
+def check_draft(app, home, password, phase):
+    env = dict(
+        os.environ,
+        HOME=str(home),
+        CFFIXED_USER_HOME=str(home),
+        OPENMAIL_PORT="18188",
+        IMAP_HOSTS="",
+        OTP_SMTP_HOST="",
+        AI_BASE="",
+        AI_KEY="",
+    )
+    state = home / "Library/Application Support/OpenMail"
+    database = state / "mail.sqlite"
+    with running(app / "Contents/Helpers/OpenMailEngine", env):
+        if not database.is_file():
+            raise RuntimeError("Missing temporary desktop database")
+        subprocess.run(
+            ["node", root / "web/upgrade.mjs", phase],
+            input=password,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    with closing(sqlite3.connect(database)) as db:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise RuntimeError("Desktop profile integrity check failed")
+    return (state / "openmail.key").read_bytes()
 
 
 old, _ = version(args.old, args.old_sha256)
@@ -96,6 +129,8 @@ with tempfile.TemporaryDirectory() as temp:
         CHECK_BUILD=str(new),
         CHECK_URL=f"https://github.com/NESHTAT/openmail/releases/download/v{series}-alpha.{new}/OpenMail-macOS-arm64.zip",
     )
+    password = secrets.token_urlsafe(24)
+    key = check_draft(app, home, password, "before")
     subprocess.run([binary, "--check"], env=env, check=True, timeout=180)
     deadline = time.monotonic() + 40
     with ZipFile(args.new) as expected:
@@ -117,3 +152,6 @@ with tempfile.TemporaryDirectory() as temp:
                 if data != expected.read(name):
                     raise ValueError(f"Mismatch in {name}")
     print(f"Sparkle: build {old} → {new} verified against the release ZIP")
+    if check_draft(app, home, password, "after") != key:
+        raise RuntimeError("Desktop profile key changed during update")
+    print("Upgrade: profile key, SQLite integrity and draft editing OK")
