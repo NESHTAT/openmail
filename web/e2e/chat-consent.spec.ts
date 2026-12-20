@@ -33,12 +33,16 @@ test("Разрешение на чат не распространяется н�
     });
     const calls: {
       current?: string;
-      ai: { history: { question: string }[] };
+      ai: { approvedMail?: string; history: { question: string }[] };
     }[] = [];
     await page.route("**/api/agent/*", async (route) => {
       calls.push(route.request().postDataJSON());
+      const sources =
+        calls.length === 5
+          ? [{ id: calls[2].current, subject: "Макеты", draft: "Спасибо!" }]
+          : [];
       await route.fulfill({
-        json: { reply: `Ответ ${calls.length}`, sources: [] },
+        json: { reply: `Ответ ${calls.length}`, sources },
       });
     });
     const click = (name: string) =>
@@ -70,9 +74,11 @@ test("Разрешение на чат не распространяется н�
     await click("Отправить один раз");
     await expect(page.getByText("Ответ 3", { exact: true })).toBeVisible();
     expect(calls[2].current).toBeTruthy();
+    expect(calls[2].ai.approvedMail).toBe(calls[2].current);
     await ask("Дальше");
     await expect(page.getByText("Ответ 4", { exact: true })).toBeVisible();
     expect(calls[3].current).toBeUndefined();
+    expect(calls[3].ai.approvedMail).toBeUndefined();
     expect(calls[3].ai.history.map((t) => t.question)).toEqual([
       "Привет",
       "Как дела?",
@@ -80,14 +86,23 @@ test("Разрешение на чат не распространяется н�
     await click("Новый чат");
     await ask("Снова");
     await expect(page.getByText("Ответ 5", { exact: true })).toBeVisible();
+    await page.getByText("Вариант ответа", { exact: true }).click();
+    await click("Подготовить с AI");
+    await expect(page.getByText("Передать письмо?")).toBeVisible();
+    expect(calls).toHaveLength(5);
+    await click("Отправить один раз");
+    await expect(page.getByText("Ответ 6", { exact: true })).toBeVisible();
+    expect(calls[5].ai.approvedMail).toBe(calls[2].current);
+    expect(calls[5].ai.history).toEqual([]);
     local = true;
     await page.reload();
     await page.locator(".letter").first().waitFor();
     await click("Ассистент");
     await click("Прикрепить открытое письмо");
     await ask("Локальная обработка");
-    await expect(page.getByText("Ответ 6", { exact: true })).toBeVisible();
-    expect(calls[5].current).toBeTruthy();
+    await expect(page.getByText("Ответ 7", { exact: true })).toBeVisible();
+    expect(calls[6].current).toBeTruthy();
+    expect(calls[6].ai.approvedMail).toBeUndefined();
   } finally {
     await post("security?delete=true", { password });
   }

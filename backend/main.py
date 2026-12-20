@@ -52,7 +52,7 @@ from .db import messages as m
 from .delivery import custom_login, server
 from .ews import Exchange as EWS
 from .followups import annotate_batches
-from .intelligence import categories, converse, infer
+from .intelligence import categories, converse, infer, is_local
 from .mail_oauth import options as oauth_options
 from .mail_oauth import router as oauth_router
 from .memory import entries
@@ -529,6 +529,7 @@ class ChatModel(BaseModel):
     base: str
     model: str
     consent: Literal[True]
+    approvedMail: str | None = Field(default=None, max_length=64)
     history: list[Exchange] = Field(default_factory=list, max_length=4)
 
 
@@ -583,6 +584,8 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
             row = c.execute(select(m).where(m.c.account == id, m.c.id == b.current)).first()
             if not row:
                 raise HTTPException(404, "Письмо недоступно")
+            if not is_local(b.ai.base) and b.ai.approvedMail != row.id:
+                raise HTTPException(403, "Подтвердите передачу этого письма модели.")
     throttle(request, u.email, "infer")
     try:
         reply = converse(b.ai, b.question, row, key)

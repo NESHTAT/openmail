@@ -161,7 +161,12 @@ function ReviewDraft({
         current: source.id,
         question:
           "Составь короткий деловой ответ отправителю на русском языке. Учти конкретные просьбы из письма. Не выдумывай сроки, факты или обещания. Верни только текст черновика.",
-        ai: { ...ai, consent: true, history: [] },
+        ai: {
+          ...ai,
+          consent: true,
+          approvedMail: ai.local ? undefined : source.id,
+          history: [],
+        },
       });
       setAnswer(result.reply);
     } catch {
@@ -238,18 +243,21 @@ export function Chat({
   const hasModel = Boolean(ai.base && ai.model && !needsConsent);
   const [useModel, selectModel] = useState(hasModel);
   const [trusted, trust] = useState(false);
-  const [confirming, ask] = useState(false);
+  const [confirming, ask] = useState<{ mail?: string }>();
   const [menu, showMenu] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!visible) {
       showMenu(false);
-      ask(false);
+      ask(undefined);
     }
   }, [visible]);
   const provider =
     ai.base === "https://api.groq.com/openai/v1" ? "Groq" : ai.model;
   const context = current && current.id === attached ? current : undefined;
+  useEffect(() => {
+    if (confirming && confirming.mail !== context?.id) ask(undefined);
+  }, [confirming, context?.id]);
   const busy = !!pending;
   const suggestions = [
     "Сводка за сегодня",
@@ -326,7 +334,7 @@ export function Chat({
       !approved &&
       (context || (!ai.chatConsent && !trusted))
     ) {
-      ask(true);
+      ask({ mail: context?.id });
       return;
     }
     const previous = turns
@@ -346,7 +354,14 @@ export function Chat({
         offset,
         previous,
         current: model ? context?.id : current?.id,
-        ai: model ? { ...ai, consent: true, history } : undefined,
+        ai: model
+          ? {
+              ...ai,
+              consent: true,
+              approvedMail: approved && !ai.local ? context?.id : undefined,
+              history,
+            }
+          : undefined,
       });
       setTurns((old) =>
         [
@@ -544,14 +559,13 @@ export function Chat({
             </div>
           )}
         </div>
-        {confirming && (
+        {confirming && confirming.mail === context?.id && (
           <Consent
-            key={context?.id || "plain"}
             ai={ai}
             subject={context ? context.subject || "" : undefined}
-            cancel={() => ask(false)}
+            cancel={() => ask(undefined)}
             accept={(remember) => {
-              ask(false);
+              ask(undefined);
               if (remember) trust(true);
               send(draft, true, 0, true);
             }}

@@ -1,5 +1,47 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function checkQuit(page: Page) {
+  const draft = page.getByLabel("Черновик", { exact: true });
+  const flush = () => page.evaluate(() => window.openMailFlushDrafts());
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/message/*", async (route) => {
+    if (route.request().method() === "POST") await hold;
+    await route.continue();
+  });
+  const started = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().includes("/api/message/"),
+  );
+  await draft.fill("Первая правка");
+  const request = await started;
+  await draft.fill("Последняя правка");
+  const saving = flush();
+  release();
+  expect(await saving).toBe(true);
+  await page.reload();
+  await expect(draft).toHaveValue("Последняя правка");
+  expect(
+    (
+      await page.request.post(request.url(), {
+        headers: { "X-OpenMail": "1" },
+        data: {
+          draft: "Из другой вкладки",
+          previous_draft: "Последняя правка",
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await draft.fill("Не терять");
+  expect(await flush()).toBe(false);
+  await expect(draft).toHaveValue("Не терять");
+  await expect(
+    page.getByText(/Черновик изменён в другой вкладке/),
+  ).toBeVisible();
+}
 
 test("Новое письмо: форматирование, вложение, конфликт правок и EML", async ({
   page,
@@ -161,6 +203,10 @@ test("Новое письмо: форматирование, вложение, �
     const receipt = page.getByRole("dialog", { name: "Исходящие" });
     await expect(receipt).toContainText("План.txt");
     await expect(receipt.getByRole("textbox")).toHaveCount(0);
+    await test.step("Выход во время сохранения и конфликт правок", async () => {
+      await page.goto(origin + "/app");
+      await checkQuit(page);
+    });
   } finally {
     await post("security?delete=true", { password });
   }

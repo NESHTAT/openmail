@@ -1,5 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { api, client, fields, useAction, useOffline } from "./client";
+import {
+  api,
+  client,
+  fields,
+  registerDraftWriter,
+  useAction,
+  useOffline,
+} from "./client";
 import { Memory, Remember, Deadlines } from "./memory";
 import { AddEvent, Calendar, TodayEvents } from "./calendar";
 import { Auth, Brand } from "./auth";
@@ -733,7 +740,7 @@ type PendingDraft = {
   base: string;
   account: string;
   timer?: number;
-  saving?: boolean;
+  saving?: Promise<void>;
   error?: string;
 };
 
@@ -751,19 +758,35 @@ function useDrafts(email: string) {
       }
     }
     window.addEventListener("beforeunload", warn);
+    const unregister = registerDraftWriter({
+      dirty: () => queue.size > 0,
+      flush: async () => {
+        await Promise.all(
+          [...queue].map(async ([id, draft]) => {
+            if (draft.saving) await draft.saving;
+            // Suggestions awaiting explicit acceptance are not autosaved.
+            if (draft.timer !== undefined && !draft.error) await save(id);
+          }),
+        );
+      },
+    });
     return () => {
+      unregister();
       window.removeEventListener("beforeunload", warn);
       for (const draft of queue.values()) window.clearTimeout(draft.timer);
       queue.clear();
     };
   }, []);
 
-  async function save(id: string) {
+  function save(id: string) {
     const d = pending.current.get(id);
-    if (!d || d.saving) return;
+    if (!d || d.saving) return d?.saving;
+    d.saving = write(id, d);
+    return d.saving;
+  }
+  async function write(id: string, d: PendingDraft) {
     window.clearTimeout(d.timer);
     d.timer = undefined;
-    d.saving = true;
     d.error = undefined;
     refresh();
     const text = d.text;
@@ -790,7 +813,7 @@ function useDrafts(email: string) {
     } catch (e) {
       d.error = e instanceof Error ? e.message : "Ошибка соединения";
     } finally {
-      d.saving = false;
+      d.saving = undefined;
       refresh();
       if (d.timer !== undefined && !d.error) {
         window.clearTimeout(d.timer);
@@ -1092,7 +1115,7 @@ function Reader({
         />
         <button
           className="primary"
-          disabled={busy || !pending || pending.saving}
+          disabled={busy || !pending || !!pending.saving}
           onClick={() => drafts.save(m.id)}
         >
           {pending?.saving
