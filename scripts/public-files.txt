@@ -6,6 +6,7 @@
 .github/workflows/distribute.yml
 .github/workflows/pages.yml
 .github/workflows/quality-fast.yml
+.github/workflows/soak.yml
 .github/workflows/windows-linux.yml
 .gitignore
 AGENTS.md
