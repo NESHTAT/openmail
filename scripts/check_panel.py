@@ -3,8 +3,10 @@
 import os
 import plistlib
 import shutil
+import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -42,4 +44,10 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True)
     env = dict(os.environ, HOME=temp, IMAP_HOSTS="", OTP_SMTP_HOST="", CFFIXED_USER_HOME=temp)
     subprocess.run([bundle / "Contents/MacOS/OpenMail"], env=env, check=True, timeout=75)
-    assert (profile / "Library/Application Support/OpenMail/mail.sqlite").is_file()
+    database = profile / "Library/Application Support/OpenMail/mail.sqlite"
+    assert database.is_file()
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT json_extract(content, '$.html') FROM letters").fetchall() == [
+            ("Проверка выхода",)
+        ]
+    print("WebKit: composer saved on immediate quit")

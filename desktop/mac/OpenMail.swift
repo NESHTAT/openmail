@@ -35,6 +35,7 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
   }()
   let address = URL(string: "http://localhost:18082/")!
   var stopping = false
+  var checkingDrafts = false
   var ready = false
   var generation = 0
 
@@ -203,20 +204,58 @@ final class OpenMail: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if !engine.isRunning { return .terminateNow }
+    if checkingDrafts || stopping { return .terminateLater }
     if ready {
+      #if !TEST_PANEL
       let alert = NSAlert()
       alert.messageText = "Завершить OpenMail?"
       alert.informativeText =
-        "Проверьте сохранение черновиков. Чтобы оставить синхронизацию в фоне, просто закройте окно."
+        "Чтобы оставить синхронизацию в фоне, просто закройте окно."
       alert.addButton(withTitle: "Завершить")
       alert.addButton(withTitle: "Отмена")
       if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+      #endif
+      checkingDrafts = true
+      let timeout = Timer(timeInterval: 10, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { self?.finishDraftCheck(false) }
+      }
+      RunLoop.main.add(timeout, forMode: .common)
+      web.callAsyncJavaScript(
+        "return await window.openMailFlushDrafts()", arguments: [:], in: nil, in: .page
+      ) { [weak self] result in
+        guard timeout.isValid else { return }
+        timeout.invalidate()
+        self?.finishDraftCheck((try? result.get()) as? Bool == true)
+      }
+    } else {
+      stopEngine()
     }
+    return .terminateLater
+  }
+
+  func finishDraftCheck(_ saved: Bool) {
+    guard checkingDrafts else { return }
+    checkingDrafts = false
+    if !saved {
+      let alert = NSAlert()
+      alert.messageText = "Не все изменения сохранены"
+      alert.informativeText = "Вернитесь к черновикам или завершите работу без последних правок."
+      alert.addButton(withTitle: "Вернуться")
+      alert.addButton(withTitle: "Выйти без сохранения")
+      if alert.runModal() != .alertSecondButtonReturn {
+        NSApp.reply(toApplicationShouldTerminate: false)
+        window.makeKeyAndOrderFront(nil)
+        return
+      }
+    }
+    stopEngine()
+  }
+
+  func stopEngine() {
     stopping = true
     panel.close()
     web.stopLoading()
     control.fileHandleForWriting.closeFile()
-    return .terminateLater
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
