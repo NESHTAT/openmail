@@ -188,6 +188,15 @@ def sent_hint(db, owner, account):
     return ""
 
 
+def reminder_draft(question, saved):
+    return dict(
+        reminder=True,
+        saved=bool(saved),
+        draft=saved
+        or f"Здравствуйте! Возвращаюсь к вопросу: «{question}». Подскажите, пожалуйста, когда сможете ответить?",
+    )
+
+
 def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days=None):
     rows, notes = scan(db, owner, account)
     now = datetime.now(timezone(timedelta(minutes=minutes)))
@@ -278,6 +287,7 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days
                 dict(
                     id=r["id"],
                     key="wait:" + r["id"],
+                    _question=r["analysis"]["waiting"],
                     subject=r["subject"],
                     label="Жду ответа",
                     text=r["analysis"].get("waitingFor", r["recipients"])
@@ -304,4 +314,24 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days
             age = int((now.timestamp() - stamp) // 86400)
             date = datetime.fromtimestamp(stamp, now.tzinfo)
             card["label"] += f" · {age} сут. · {date:%d.%m.%Y}"
-    return dict(reply=reply + hint, sources=cards[offset : offset + 10], total=len(cards))
+    page = cards[offset : offset + 10]
+    # Fetch draft text only for outgoing reminders on the requested page.
+    reminders = {c["id"]: c for c in page if "_question" in c}
+    if reminders:
+        saved = dict(
+            db.execute(
+                select(messages.c.id, messages.c.draft)
+                .join(accounts)
+                .where(
+                    accounts.c.owner == owner,
+                    messages.c.account == account,
+                    visible_folder == "SENT",
+                    messages.c.id.in_(list(reminders)),
+                )
+            ).all()
+        )
+        for mid, card in reminders.items():
+            question = card.pop("_question")
+            if mid in saved:
+                card.update(reminder_draft(question, saved[mid]))
+    return dict(reply=reply + hint, sources=page, total=len(cards))

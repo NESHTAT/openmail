@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from .db import accounts, documents, memory, projects, visible_folder, visible_unread
 from .db import messages as m
-from .followups import correspondents, inferred_cards, report, scan, sent_hint
+from .followups import correspondents, inferred_cards, reminder_draft, report, scan, sent_hint
 from .memory import entries
 from .search import AMOUNT, project_matches, waiting_days
 
@@ -356,10 +356,10 @@ def review_result(db, owner, account, rows, notes, now, offset, heading, scope, 
         analysis = row["analysis"]
         outgoing = row["folder"] == "SENT"
         detail = analysis["waiting"] if outgoing else analysis["summary"]
-        answer = (
-            f"Здравствуйте! Возвращаюсь к вопросу: «{detail}». Подскажите, пожалуйста, когда сможете ответить?"
+        proposal = (
+            reminder_draft(detail, row["draft"])
             if outgoing
-            else suggestion(row["subject"], False)
+            else draft(row, suggestion(row["subject"], False))
         )
         cards.append(
             dict(
@@ -368,7 +368,7 @@ def review_result(db, owner, account, rows, notes, now, offset, heading, scope, 
                 subject=row["subject"],
                 label="Жду ответа" if outgoing else "Ждут вашего ответа",
                 text=f"{analysis.get('waitingFor') or peer(row)}\n{detail}",
-                **draft(row, answer),
+                **proposal,
             )
         )
     possible = inferred_cards([r for r in rows if r["folder"] == "SENT"])

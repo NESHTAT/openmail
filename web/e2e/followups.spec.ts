@@ -51,12 +51,26 @@ test("Сводка, источники и подтверждение обеща�
     await page.getByRole("button", { name: "Новый чат" }).click();
     await page.getByText("Кто мне не ответил?", { exact: true }).click();
     await expect(page.locator(".chat-source")).toContainText("исходники");
+    const preview = page.locator(".exchange").last().locator("details");
+    await preview.getByText("Напомнить о письме").click();
+    await expect(preview).toContainText("Сможете прислать исходники?");
+    await preview.getByText("Открыть в редакторе").click();
+    const draft = page.getByLabel("Черновик", { exact: true });
+    await expect(draft).toHaveValue(/Сможете прислать исходники/);
+    await draft.fill("Проверю материалы в понедельник.");
+    await expect(page.locator(".compose .primary").last()).toHaveText(
+      "Сохранено",
+    );
+    await rail.getByLabel("Ассистент").click();
     const input = page.getByLabel("Сообщение Пикселю");
     await input.fill("Сводка за сегодня");
     await input.press("Enter");
     await expect(page.locator(".chat-answer").last()).toContainText(
       "Возможных обещаний — 0",
     );
+    const existing = page.locator(".exchange").last().locator("details");
+    await existing.getByText("Сохранённый черновик").click();
+    await expect(existing).toContainText("Проверю материалы в понедельник.");
     await page.locator(".chat-source").first().click();
     await expect(page.locator(".reader .body")).toContainText(
       "Комментарии пришлю",
@@ -78,9 +92,7 @@ test("Сводка, источники и подтверждение обеща�
       .filter({ hasText: "Жду ответа" });
     await reminder.locator("summary").click();
     await reminder.getByText("Открыть в редакторе").click();
-    await expect(page.getByLabel("Черновик", { exact: true })).toHaveValue(
-      /исходники/,
-    );
+    await expect(draft).toHaveValue("Проверю материалы в понедельник.");
   } finally {
     await post("security?delete=true", { password });
   }
