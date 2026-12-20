@@ -161,6 +161,7 @@ uv.lock
 web/art/postmaster.mjs
 web/e2e/access.spec.ts
 web/soak.mjs
+web/upgrade.mjs
 web/e2e/calendar.spec.ts
 web/e2e/compose.spec.ts
 web/e2e/chat-consent.spec.ts
