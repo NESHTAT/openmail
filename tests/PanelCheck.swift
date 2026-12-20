@@ -156,7 +156,14 @@ func checkPanel(_ app: OpenMail) async {
     try await expectPage("document.querySelector('dialog.composer[open]')")
     guard app.window.isVisible else { throw CheckError.page("reopen") }
     log("WebKit, demo, private summary, Menu Bar, background, Today and composer OK")
-    app.ready = false
+    try await run(
+      """
+      const editor = document.querySelector('[aria-label="Текст письма"]');
+      editor.textContent = 'Проверка выхода';
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+      """)
+    log("Quit immediately after editing")
     NSApp.terminate(nil)
   } catch {
     print("Panel check failed:", error)

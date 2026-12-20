@@ -1,3 +1,5 @@
+import json
+
 import httpx
 
 
@@ -51,3 +53,19 @@ def test_chat_model_only_with_consent(register, monkeypatch):
     assert not calls
     assert c.post(path, json=body).json()["reply"] == "Привет!"
     assert len(calls) == 1 and "email" not in calls[0][-1]["content"]
+
+    first, second = c.get("/api/mail/" + box).json()[:2]
+    attached = body | {"current": first["id"]}
+    assert c.post(path, json=attached).status_code == 403
+    body["ai"]["approvedMail"] = second["id"]
+    assert c.post(path, json=attached).status_code == 403
+    assert len(calls) == 1
+    body["ai"]["approvedMail"] = first["id"]
+    assert c.post(path, json=attached).is_success
+    assert json.loads(calls[-1][-1]["content"])["email"] == {
+        "subject": first["subject"],
+        "body": first["body"][:12000],
+    }
+    del body["ai"]["approvedMail"]
+    assert c.post(path, json=attached).status_code == 403
+    assert len(calls) == 2

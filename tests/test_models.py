@@ -97,7 +97,8 @@ def test_local_model(register, monkeypatch):
     assert c.post("/api/models", json={"provider": "Ollama", "model": "qwen3:8b"}).is_success
     ai = c.get("/api/me").json()["ai"]
     assert ai["local"] and not ai["chatConsent"]
-    prompt = {"question": "Привет", "ai": ai | {"consent": True}}
+    mail = c.get("/api/mail/" + box).json()[0]["id"]
+    prompt = {"question": "Привет", "current": mail, "ai": ai | {"consent": True}}
     assert c.post("/api/agent/" + box, json=prompt).is_success
     info["remote_host"] = "https://example.org"
     assert c.post("/api/agent/" + box, json=prompt).status_code == 503

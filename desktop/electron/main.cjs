@@ -58,6 +58,46 @@ async function openWindow() {
     },
   });
   const contents = window.webContents;
+  let saving = false;
+  let approved = false;
+  window.on("close", async (event) => {
+    if (approved) {
+      approved = false;
+      return;
+    }
+    if (closing || !contents.getURL().startsWith(origin + "/")) return;
+    event.preventDefault();
+    if (saving) return;
+    saving = true;
+    let timer;
+    const saved = await Promise.race([
+      contents
+        .executeJavaScript("window.openMailFlushDrafts()")
+        .catch(() => false),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), 10000);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (closing || contents.isDestroyed()) return;
+    if (saved === true) {
+      saving = false;
+      approved = true;
+      window.close();
+      return;
+    }
+    const { response } = await dialog.showMessageBox(window, {
+      type: "warning",
+      message: "Не все изменения сохранены",
+      detail:
+        "Вернитесь к черновикам или завершите работу без последних правок.",
+      buttons: ["Вернуться", "Выйти без сохранения"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    saving = false;
+    if (response === 1 && !contents.isDestroyed()) window.destroy();
+  });
   powerMonitor.on("resume", () => {
     if (
       closing ||
@@ -161,6 +201,19 @@ async function loadMail() {
     powerMonitor.emit("resume");
     if (!(await contents.executeJavaScript("window.wakeReceived === true")))
       return fail();
+    await contents.executeJavaScript(`
+      const flush = window.openMailFlushDrafts;
+      let dirty = true;
+      window.addEventListener("beforeunload", (event) => {
+        if (dirty) event.preventDefault();
+      });
+      window.openMailFlushDrafts = async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        dirty = !(await flush());
+        return !dirty;
+      };
+      true;
+    `);
     return window.close();
   }
   clearTimeout(timeout);
@@ -178,7 +231,8 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("before-quit", (event) => {
     event.preventDefault();
-    stop(0);
+    if (window && !window.isDestroyed()) window.close();
+    else stop(0);
   });
   app.on("window-all-closed", () => stop(0));
   app

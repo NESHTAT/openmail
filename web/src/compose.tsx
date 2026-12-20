@@ -15,7 +15,7 @@ import {
   Trash2,
   Sparkles,
 } from "lucide-react";
-import { api, client } from "./client";
+import { api, client, registerDraftWriter } from "./client";
 import { Templates } from "./templates";
 import type { Message } from "./main";
 import "./compose.css";
@@ -391,14 +391,17 @@ function Editor({
       }
     }
     updateText(node.innerText);
+    const dirty = () => current.current !== saved.current || reading.current;
+    const unregister = registerDraftWriter({ flush, dirty });
     function prevent(e: BeforeUnloadEvent) {
-      if (current.current !== saved.current || reading.current) {
+      if (dirty()) {
         e.preventDefault();
         e.returnValue = true;
       }
     }
     window.addEventListener("beforeunload", prevent);
     return () => {
+      unregister();
       window.clearTimeout(timer.current);
       window.removeEventListener("beforeunload", prevent);
     };

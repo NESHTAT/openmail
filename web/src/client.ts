@@ -1,6 +1,25 @@
 import { QueryClient } from "@tanstack/react-query";
 import { useState, FormEvent, useSyncExternalStore } from "react";
 
+type DraftWriter = { flush: () => Promise<unknown>; dirty: () => boolean };
+const writers = new Set<DraftWriter>();
+export function registerDraftWriter(writer: DraftWriter) {
+  writers.add(writer);
+  return () => writers.delete(writer);
+}
+
+declare global {
+  interface Window {
+    openMailFlushDrafts: () => Promise<boolean>;
+  }
+}
+
+// Native shells keep the engine alive until all editors acknowledge the last edit.
+window.openMailFlushDrafts = async () => {
+  await Promise.all([...writers].map((writer) => writer.flush()));
+  return ![...writers].some((writer) => writer.dirty());
+};
+
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
   location.hostname,
 );
