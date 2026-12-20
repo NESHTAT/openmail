@@ -32,13 +32,15 @@ AUTO = re.compile(
     r"automatic reply|delivery status notification|undeliverable)",
     re.I,
 )
+DEADLINE = r"(?:сегодня|завтра|(?:к|до)\s+(?:конца\s+)?[\w:.-]{1,24})"
 INDIRECT = re.compile(
-    r"^(?:коллеги,\s*|вам\s+)?(?:нужно|необходимо|требуется)\s+"
-    r"(?:(?:сегодня|завтра|(?:к|до)\s+(?:конца\s+)?[\w:.-]{1,24})\s+)?"
+    rf"^(?:коллеги,\s*)?(?:{DEADLINE}\s+)?(?:вам\s+)?"
+    rf"(?:нужно|необходимо|требуется)\s+(?:будет\s+)?(?:{DEADLINE}\s+)?"
     r"(?:утвердить|согласовать|подготовить|проверить|отправить|прислать|"
     r"подтвердить|передать|подписать|обновить|заполнить|предоставить)\b",
     re.I,
 )
+PLEASE = re.compile(r"\bplease\s+(?:send|review|prepare|confirm|check|forward)\b", re.I)
 
 
 def analyze(subject, body):
@@ -52,7 +54,7 @@ def analyze(subject, body):
         (r"проект|макет|project", "Проекты"),
         (r"отписаться|unsubscribe", "Рассылки"),
         (r"уведомлен|notification", "Уведомления"),
-        (r"\b(?:у|к|для|с)\s+(?:бабушк|дедушк|мам|пап)(?:и|е|ы|ой)\b", "Личное"),
+        (r"\b(?:у|к|для|с)\s+(?:бабушк|дедушк|мам|пап|сестр)(?:и|е|ы|ой)\b", "Личное"),
         (r"встреч|meeting", "Работа"),
     ]:
         if re.search(pattern, text, re.IGNORECASE):
@@ -67,20 +69,25 @@ def analyze(subject, body):
         if s.startswith((">", "|", "«", "“", '"')) or re.search(
             r"\b(не прошу|не нужно|не присылайте|не надо|не требуется|не следует|"
             r"не (?:проверяйте|готовьте|отправляйте)|прошу не (?!позднее\b|позже\b|раньше\b)\w+|"
-            r"no longer|do not|don't|no need)\b",
+            r"no longer|do not|don['’]t|no need|could you (?:please )?not)\b",
             s,
             re.I,
         ):
             continue
         question |= "?" in s
         indirect = INDIRECT.match(s) and not re.search(r"\?|\bесли\b", s, re.I)
-        if indirect or re.search(
-            r"\b(прошу|пришлите|подготовьте|проверьте|согласуйте|подтвердите|отправьте|"
-            r"please (send|review|prepare|confirm|check)|could you)\b",
-            s,
-            re.I,
+        please = PLEASE.search(s)
+        if (
+            indirect
+            or please
+            or re.search(
+                r"\b(прошу|пришлите|подготовьте|проверьте|согласуйте|подтвердите|отправьте|"
+                r"could you)\b",
+                s,
+                re.I,
+            )
         ):
-            if indirect and category == "Информация":
+            if (indirect or please) and category == "Информация":
                 category = "Работа"
             if s[:500] in requests:
                 continue
@@ -89,7 +96,7 @@ def analyze(subject, body):
                 break
     task = requests[0] if requests else None
     return dict(
-        version="rules-3",
+        version="rules-4",
         requests=requests,
         category=category,
         summary=" ".join(sentences[:2])[:350],
