@@ -16,6 +16,70 @@ def test_promises_are_verbatim_and_not_quoted():
     assert outgoing(body) == (["В пятницу пришлю расчёт.", "Подготовлю договор."], "Согласуете?")
 
 
+def test_outgoing_uses_only_the_authors_words():
+    promise = "Отправлю макеты «Орбиты» завтра."
+    question = "Подготовьте список для проекта «Маяк»."
+    body = (
+        f"{promise}\n{question}\n"
+        "В памятке написано: «Пришлю счёт. Подтвердите адрес?»\n"
+        "Please find attached the agenda.\n"
+        "Прошу прощения за задержку.\n"
+        "> Отвечу в среду. Ответ не нужен.\n"
+        "От: Редактор\nПришлю правки. Позвоните?"
+    )
+    assert outgoing(body) == ([promise], question)
+    assert outgoing('I will send the "Draft" today. Please do not reply.') == (
+        ['I will send the "Draft" today.'],
+        "",
+    )
+
+
+def test_no_reply_applies_only_to_previous_requests():
+    for ending in (
+        "Ответ не нужен.",
+        "Отвечать не нужно.",
+        "No reply needed.",
+        "Please do not reply to this email.",
+    ):
+        assert outgoing("Есть вопросы? " + ending) == ([], "")
+    later = "До среды нужно согласовать график."
+    assert outgoing("Есть вопросы? Ответ не нужен.\n" + later) == ([], later)
+    assert outgoing("Please let me know by Friday.") == ([], "Please let me know by Friday.")
+
+
+def test_no_reply_in_sent_mail_keeps_promise_in_local_report(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    promise = "Подготовлю отчёт «План» завтра."
+    item = record(
+        box,
+        "followup",
+        1,
+        True,
+        dict(
+            sender="demo@example.org",
+            recipients="editor@example.org",
+            thread="planning",
+            subject="План",
+            received=int(datetime.now(UTC).timestamp()),
+            body=f"{promise} Есть вопросы? Ответ не нужен.",
+            files=[],
+        ),
+        "SENT",
+    )
+    with engine.begin() as db:
+        db.execute(messages.insert().values(**item))
+
+    def sources(question):
+        response = c.post("/api/agent/" + box, json={"question": question})
+        assert response.is_success
+        return [s["text"] for s in response.json()["sources"] if s["id"] == item["id"]]
+
+    assert not sources("Кто мне не ответил?")
+    assert promise in sources("Что я обещал?")[0]
+    assert c.get("/api/memory/" + box).json() == []
+
+
 def test_mail_tracks_replies_across_batches(register):
     c = register[0]()
     box = c.post("/api/accounts", json={"demo": True}).json()

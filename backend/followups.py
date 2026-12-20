@@ -8,7 +8,16 @@ from functools import lru_cache
 from sqlalchemy import case, select
 
 from .db import accounts, messages, visible_folder
-from .intelligence import AUTO, HISTORY
+from .intelligence import (
+    AUTO,
+    DIRECT,
+    NEGATED,
+    NO_REPLY,
+    PLEASE,
+    POLITE,
+    indirect_request,
+    request_sentences,
+)
 from .memory import entries
 
 PROMISE = re.compile(
@@ -24,8 +33,8 @@ UNCERTAIN = re.compile(
     re.I,
 )
 REQUEST = re.compile(
-    r"\?|\b(?:прошу|пришлите|уточните|подтвердите|сообщите|"
-    r"проверьте|согласуйте|жду ответа|дайте знать|please|could you)\b",
+    r"\?|\b(?:уточните|сообщите|жду ответа|дайте знать|"
+    r"please\s+(?:reply|respond|provide|let me know|share|advise|return|sign))\b",
     re.I,
 )
 
@@ -33,26 +42,27 @@ REQUEST = re.compile(
 def outgoing(body):
     promises = []
     question = ""
-    for line in body.splitlines():
-        line = line.strip()
-        if not line or line.startswith((">", "|")):
+    for original, sentence in request_sentences(body):
+        if len(original) > 1000:
             continue
-        if HISTORY.match(line):
-            break
-        for sentence in re.split(r"(?<=[.!?])\s+", line):
-            if not sentence or len(sentence) > 1000:
-                continue
-            if REQUEST.search(sentence) and not re.search(
-                r"ответ не нужен|не нужно|не надо|no reply needed", sentence, re.I
-            ):
-                question = sentence
-            if (
-                len(promises) < 8
-                and PROMISE.search(sentence)
-                and not UNCERTAIN.search(sentence)
-                and sentence not in promises
-            ):
-                promises.append(sentence)
+        if NO_REPLY.fullmatch(sentence):
+            question = ""
+            continue
+        if not NEGATED.search(sentence) and (
+            REQUEST.search(sentence)
+            or DIRECT.search(sentence)
+            or PLEASE.search(sentence)
+            or POLITE.match(sentence)
+            or indirect_request(sentence)
+        ):
+            question = original
+        if (
+            len(promises) < 8
+            and PROMISE.search(sentence)
+            and not UNCERTAIN.search(sentence)
+            and original not in promises
+        ):
+            promises.append(original)
     return promises, question
 
 
