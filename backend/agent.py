@@ -9,7 +9,7 @@ from .db import accounts, documents, memory, projects, visible_folder, visible_u
 from .db import messages as m
 from .followups import correspondents, inferred_cards, report, scan, sent_hint
 from .memory import entries
-from .search import AMOUNT, project_matches
+from .search import AMOUNT, project_matches, waiting_days
 
 
 def suggested_reply(row):
@@ -417,11 +417,14 @@ def project_name(question):
 
 def mailbox_report(db, owner, account, question, offset, timezone_minutes):
     q = question.strip().casefold().rstrip("?!., ")
-    if re.search(
-        r"\b(?:месяц|разбор месяца|итоги месяца|30 дней|тридцать дней)\b", q
-    ) and re.search(
-        r"разбор|разбери|договор[её]нност|обеща|обязательств|просроч|сводк|итоги|черновик|без ответа|ответить",
-        q,
+    days = waiting_days(q)
+    if (
+        days is None
+        and re.search(r"\b(?:месяц|разбор месяца|итоги месяца|30 дней|тридцать дней)\b", q)
+        and re.search(
+            r"разбор|разбери|договор[её]нност|обеща|обязательств|просроч|сводк|итоги|черновик|без ответа|ответить",
+            q,
+        )
     ):
         return monthly_review(db, owner, account, q, offset, timezone_minutes)
     match = project_name(q)
@@ -441,21 +444,23 @@ def mailbox_report(db, owner, account, question, offset, timezone_minutes):
             sources=[],
         )
     if "поставщик" in q and re.search(r"не ответил|без ответа|жду ответа", q):
-        return report(db, owner, account, "waiting", offset, suppliers=True)
+        return report(
+            db, owner, account, "waiting", offset, timezone_minutes, suppliers=True, days=days
+        )
     if "без ответа" in q and not re.search(r"исходящ|отправлен|входящ|кому|кто", q):
-        return report(db, owner, account, "both", offset, timezone_minutes)
+        return report(db, owner, account, "both", offset, timezone_minutes, days=days)
     if "без ответа" in q and "входящ" in q:
-        return report(db, owner, account, "needs", offset, timezone_minutes)
+        return report(db, owner, account, "needs", offset, timezone_minutes, days=days)
     if re.search(
         r"кто (?:мне )?(?:ещ[её] |до сих пор )?не ответил|от кого (?:я )?жду|жду ответа|(?:исходящ|отправлен).*без ответа|мне не ответил",
         q,
     ):
-        return report(db, owner, account, "waiting", offset, timezone_minutes)
+        return report(db, owner, account, "waiting", offset, timezone_minutes, days=days)
     if re.search(
         r"кому (?:я )?(?:ещ[её] )?не ответил|кому (?:мне )?(?:надо |нужно |пора )?ответить|что требует ответа|жд(?:ут|[её]т) (?:моего )?ответа",
         q,
     ):
-        return report(db, owner, account, "needs", offset, timezone_minutes)
+        return report(db, owner, account, "needs", offset, timezone_minutes, days=days)
     if re.search(r"недел|(?:7|семь) дней", q) and re.search(
         r"разбор|разбери|обещан|обещал|обязательств|просроч|подготовь ответ|черновик", q
     ):

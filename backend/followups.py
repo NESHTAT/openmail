@@ -188,9 +188,13 @@ def sent_hint(db, owner, account):
     return ""
 
 
-def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False):
+def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days=None):
     rows, notes = scan(db, owner, account)
     now = datetime.now(timezone(timedelta(minutes=minutes)))
+    # Match replies before filtering: a recent answer can close an older question.
+    if days is not None:
+        cutoff = now.timestamp() - days * 86400
+        rows = [r for r in rows if 0 < (r["received"] or 0) < cutoff]
     day = now.date().isoformat()
     since = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     today = [r for r in rows if since <= (r["received"] or 0) <= now.timestamp()]
@@ -212,6 +216,8 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False):
     active = [n for n in notes if n.kind == "mine" and n.state == "active"]
     deadlines = [n for n in active if n.due and n.due <= day]
     hint = sent_hint(db, owner, account)
+    if days is not None:
+        hint = f"\nБез ответа больше {days} сут. Сначала самые старые письма." + hint
     if suppliers:
         hint = (
             "\nОтбор по словам о поставщиках, поставках, отгрузках и закупках в отправленных письмах."
@@ -290,4 +296,12 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False):
                         text=r["sender"] + "\n" + r["analysis"]["summary"],
                     )
                 )
+    if days is not None:
+        received = {r["id"]: r["received"] for group in (needs, waiting) for r in group}
+        cards.sort(key=lambda card: received[card["id"]])
+        for card in cards[offset : offset + 10]:
+            stamp = received[card["id"]]
+            age = int((now.timestamp() - stamp) // 86400)
+            date = datetime.fromtimestamp(stamp, now.tzinfo)
+            card["label"] += f" · {age} сут. · {date:%d.%m.%Y}"
     return dict(reply=reply + hint, sources=cards[offset : offset + 10], total=len(cards))

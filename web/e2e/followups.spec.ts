@@ -42,6 +42,13 @@ test("Сводка, источники и подтверждение обеща�
     await page.getByText("Подтвердить и запомнить").click();
     await expect(page.locator(".promise-review")).toHaveCount(0);
     await rail.getByLabel("Ассистент").click();
+    await page
+      .getByRole("button", { name: "Письма без ответа дольше 3 дней" })
+      .click();
+    await expect(page.locator(".chat-answer")).toContainText(
+      "Без ответа больше 3 сут.",
+    );
+    await page.getByRole("button", { name: "Новый чат" }).click();
     await page.getByText("Кто мне не ответил?", { exact: true }).click();
     await expect(page.locator(".chat-source")).toContainText("исходники");
     const input = page.getByLabel("Сообщение Пикселю");
