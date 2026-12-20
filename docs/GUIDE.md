@@ -372,7 +372,7 @@ python3 -m http.server 18100 --bind 127.0.0.1 --directory site/dist
 * `python3 scripts/site.py` после `npm --prefix web ci` собирает сайт в `site/dist`. Для предпросмотра: `python3 -m http.server 18081 --bind 127.0.0.1 --directory site/dist`.
 * Для сборки приложения на текущей платформе: `npm --prefix web run build`, затем `uv run --with pyinstaller==6.22.3 python scripts/build_desktop.py`. Результат и SHA-256 — в `dist/`.
 * Для сборки macOS нужны Apple Silicon и Command Line Tools со Swift 6. После сборки выполните `uv run python scripts/smoke_desktop.py`. Дополнительно на Mac с графическим сеансом и свободным портом 18082: `uv run python scripts/check_panel.py`. Проверка пересобирает оболочку во временной папке и использует демоящик.
-* `python3 scripts/package_release.py` собирает ZIP исходников по списку `scripts/public-files.txt` и SHA-256 в `dist/`. Требуется Gitleaks в PATH (в CI доступен контейнер). Проверка: `shasum -a 256 -c openmail-0.1.0-alpha.28.zip.sha256` в каталоге `dist/`.
+* `python3 scripts/package_release.py` собирает ZIP исходников по списку `scripts/public-files.txt` и SHA-256 в `dist/`. Требуется Gitleaks в PATH (в CI доступен контейнер). Проверка: `shasum -a 256 -c openmail-0.1.0-alpha.29.zip.sha256` в каталоге `dist/`.
 * В `NESHTAT/openmail` демо и версия для разработчиков выпускаются отдельно. Порядок запуска и ограничения описаны в [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ### Ролик на экране входа (временно отключён)

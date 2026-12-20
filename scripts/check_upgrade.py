@@ -19,6 +19,9 @@ from smoke_desktop import running
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--local", action="store_true", help="Test profile continuity across two ZIPs without Sparkle"
+)
 parser.add_argument("old", type=Path)
 parser.add_argument("old_sha256")
 parser.add_argument("new", type=Path)
@@ -85,6 +88,18 @@ with tempfile.TemporaryDirectory() as temp:
     app = folder / "OpenMail.app"
     verify = ["codesign", "--verify", "--deep", "--strict", app]
     subprocess.run(verify, check=True)
+    password = secrets.token_urlsafe(24)
+    key = check_draft(app, home, password, "before")
+    if args.local:
+        candidate = folder / "candidate"
+        candidate.mkdir()
+        subprocess.run(["ditto", "-x", "-k", args.new, candidate], check=True)
+        updated = candidate / "OpenMail.app"
+        subprocess.run([*verify[:-1], updated], check=True)
+        if check_draft(updated, home, password, "after") != key:
+            raise RuntimeError("Desktop profile key changed during update")
+        print(f"Local ZIPs {old} → {new}: profile key, SQLite integrity and drafts OK")
+        raise SystemExit(0)
     driver = folder / "UpdateCheck.app"
     contents = driver / "Contents"
     binary = contents / "MacOS/UpdateCheck"
@@ -129,8 +144,6 @@ with tempfile.TemporaryDirectory() as temp:
         CHECK_BUILD=str(new),
         CHECK_URL=f"https://github.com/NESHTAT/openmail/releases/download/v{series}-alpha.{new}/OpenMail-macOS-arm64.zip",
     )
-    password = secrets.token_urlsafe(24)
-    key = check_draft(app, home, password, "before")
     subprocess.run([binary, "--check"], env=env, check=True, timeout=180)
     deadline = time.monotonic() + 40
     with ZipFile(args.new) as expected:
