@@ -127,6 +127,94 @@ def test_mail_tracks_replies_across_batches(register):
     assert c.get("/api/mail/" + box, headers=headers).content.startswith(b"[")
 
 
+def test_waiting_age_after_reply_matching_and_before_pagination(register, monkeypatch):
+    from backend import followups
+
+    now = datetime(2026, 12, 20, 23, 30, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(followups, "datetime", Clock)
+    create, _ = register
+    c, other = create(), create("another@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/agent/" + box
+
+    def item(uid, days, folder, thread, body="Когда встреча?"):
+        return record(
+            box,
+            "age",
+            uid,
+            True,
+            dict(
+                sender="reader@example.org",
+                recipients="reader@example.org",
+                thread=thread,
+                subject=f"Вопрос {uid}",
+                received=int((now - timedelta(days=days)).timestamp()),
+                body=body,
+                files=[],
+            ),
+            folder,
+        )
+
+    rows = [item(i, i, "INBOX" if i % 2 else "SENT", f"thread-{i}") for i in range(1, 16)]
+    rows.extend(
+        [
+            item(16, 40, "SENT", "closed"),
+            item(17, 1, "ARCHIVE", "closed", "Завтра."),
+            item(18, 50, "INBOX", "answered"),
+            item(19, 1, "SENT", "answered", "Завтра."),
+            item(20, 0, "SENT", "unknown"),
+        ]
+    )
+    rows[-1]["received"] = 0
+    with engine.begin() as db:
+        db.execute(messages.delete().where(messages.c.account == box))
+        db.execute(messages.insert(), rows)
+
+    def ask(question, offset=0):
+        response = c.post(
+            path,
+            json=dict(
+                question=question,
+                offset=offset,
+                timezone_minutes=180,
+                ai=dict(consent=True, base="https://fixture.invalid", model="test"),
+            ),
+        )
+        assert response.is_success and response.json()["localReport"]
+        return response.json()
+
+    query = "Письма без ответа дольше 3 дней"
+    assert other.post(path, json={"question": query}).status_code == 404
+    first = ask(query)
+    assert first["total"] == 12
+    cards = first["sources"] + ask(query, 10)["sources"]
+    assert [r["id"] for r in cards] == [r["id"] for r in rows[3:15][::-1]]
+    assert cards[0]["label"] == "Ждут вашего ответа · 15 сут. · 06.12.2026"
+    assert cards[1]["label"].startswith("Жду ответа · 14 сут.")
+    assert "draft" not in cards[0]
+    assert cards[1]["reminder"] and not cards[1]["saved"]
+    assert "Когда встреча?" in cards[1]["draft"]
+    assert cards[-1]["reminder"] and "Когда встреча?" in cards[-1]["draft"]
+    assert ask("Кто мне не ответил больше недели?")["total"] == 4
+    assert ask("Кому я не ответил более 7 дней?")["total"] == 4
+    assert ask("Покажи письма без ответа дольше 30 дней")["total"] == 0
+
+    mid = cards[-1]["id"]
+    # Generating a suggestion must leave the empty revision untouched.
+    assert c.post(
+        "/api/message/" + mid, json={"draft": "Мой текст", "previous_draft": ""}
+    ).is_success
+    again = ask(query, 10)["sources"][-1]
+    assert again["id"] == mid and again["saved"] and again["draft"] == "Мой текст"
+    assert other.post(path, json={"question": query, "offset": 10}).status_code == 404
+
+
 def test_body_search_and_read_are_private(register):
     create, _ = register
     c, other = create(), create("other@example.org")

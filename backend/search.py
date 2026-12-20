@@ -83,6 +83,17 @@ def period(q, today):
     return None, None
 
 
+def waiting_days(question):
+    if not re.search(r"без ответа|не ответил|жду ответа|жд[ёеу]т (?:моего )?ответа", question):
+        return None
+    match = re.search(
+        r"\b(?:дольше|больше|более|свыше)\s+(?:недели|([1-9]\d{0,3})\s+(?:дня|дней|суток))\b",
+        question,
+    )
+    if match:
+        return int(match[1]) if match[1] else 7
+
+
 def parse(question, today):
     q = question.casefold().strip().rstrip(".?!")
     if not re.match(r"^(?:пиксель,? )?(?:найди|покажи|отыщи|поищи)\b", q):
@@ -91,6 +102,8 @@ def parse(question, today):
     if project:
         q = q[: project.start()] + q[project.end() :]
     plain = re.sub(r'[«"„][^»"“]+[»"“]', " ", q)
+    if waiting_days(plain) is not None:
+        return None
     kind = next((key for key, pattern in KINDS.items() if pattern.search(plain)), None)
     if not kind:
         if re.search(r"\bдокумент(?:ы|ов)?\b", q):
