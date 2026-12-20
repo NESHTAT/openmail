@@ -4,6 +4,15 @@ from pathlib import Path
 from backend.intelligence import analyze
 
 
+def test_no_reply_keeps_task_and_ignores_quoted_sentences():
+    task = "Проверьте макеты."
+    result = analyze("Макеты", f"{task} Ответ не нужен.\n> Спасибо. Пришлите счёт?")
+    assert result["requests"] == [task]
+    assert not result["reply"]
+    assert analyze("", "Ответ не нужен. Когда встреча?")["reply"]
+    assert not analyze("", "Прошу прощения за задержку.")["requests"]
+
+
 def test_multiple_verbatim_requests():
     body = (
         "Проверьте макеты. Прошу не присылайте отчёт. Please confirm the date.\n"

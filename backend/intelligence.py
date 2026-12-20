@@ -49,20 +49,44 @@ POLITE = re.compile(
 )
 QUOTED = re.compile(r'«[^«»\n]*»|“[^“”\n]*”|"[^"\n]*"')
 BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
+NO_REPLY = re.compile(
+    r"^(?:пожалуйста,\s*|please\s+)?(?:ответ(?:а)? не (?:нужен|нужно|требуется)|"
+    r"отвечать не (?:нужно|надо|обязательно)|можно не отвечать|не отвечайте|"
+    r"no (?:reply|response) (?:is )?(?:needed|required|necessary)|no need to reply|"
+    r"(?:do not|don['’]t) reply(?: to this (?:email|message))?)\s*[.!]*$",
+    re.I,
+)
+DIRECT = re.compile(
+    r"\b(?:прошу(?!\s+прощения\b)|пришлите|подготовьте|проверьте|согласуйте|"
+    r"подтвердите|отправьте|could you)\b",
+    re.I,
+)
+NEGATED = re.compile(
+    r"\b(не прошу|не нужно|не присылайте|не надо|не требуется|не следует|"
+    r"не (?:проверяйте|готовьте|отправляйте)|прошу не (?!позднее\b|позже\b|раньше\b)\w+|"
+    r"no longer|do not|don['’]t|no need|could you (?:please )?not)\b",
+    re.I,
+)
 
 
-def request_sentences(body, sentences):
-    if not QUOTED.search(body):
-        for sentence in sentences:
-            yield sentence, sentence
-        return
-    # Keep offsets intact so a quoted example cannot split a sentence or become a task.
-    masked = QUOTED.sub(lambda match: "_" * len(match[0]), body)
-    start = 0
-    for boundary in BOUNDARY.finditer(masked):
-        yield body[start : boundary.start()].strip(), masked[start : boundary.start()].strip()
-        start = boundary.end()
-    yield body[start:].strip(), masked[start:].strip()
+def request_sentences(body):
+    for line in body.splitlines():
+        line = line.strip()
+        if not line or line.startswith((">", "|")):
+            continue
+        if HISTORY.match(line):
+            return
+        # Keep offsets intact so a quoted example cannot split a sentence or become a task.
+        masked = QUOTED.sub(lambda match: "_" * len(match[0]), line)
+        start = 0
+        for boundary in BOUNDARY.finditer(masked):
+            yield line[start : boundary.start()], masked[start : boundary.start()]
+            start = boundary.end()
+        yield line[start:], masked[start:]
+
+
+def indirect_request(text):
+    return INDIRECT.match(text) and not re.search(r"\?|\bесли\b", text, re.I)
 
 
 def analyze(subject, body):
@@ -84,49 +108,31 @@ def analyze(subject, body):
             break
     sentences = [s.strip() for s in BOUNDARY.split(body) if s.strip()]
     requests = []
-    question = False
-    for original, s in [] if AUTO.search(subject) else request_sentences(body, sentences):
-        if not s:
+    needs_reply = False
+    for original, s in [] if AUTO.search(subject) else request_sentences(body):
+        if NO_REPLY.fullmatch(s):
+            needs_reply = False
             continue
-        if HISTORY.match(original):
-            break
-        if s.startswith((">", "|", "«", "“", '"')) or re.search(
-            r"\b(не прошу|не нужно|не присылайте|не надо|не требуется|не следует|"
-            r"не (?:проверяйте|готовьте|отправляйте)|прошу не (?!позднее\b|позже\b|раньше\b)\w+|"
-            r"no longer|do not|don['’]t|no need|could you (?:please )?not)\b",
-            s,
-            re.I,
-        ):
+        if s.startswith(("«", "“", '"')) or NEGATED.search(s):
             continue
-        question |= "?" in s
-        indirect = INDIRECT.match(s) and not re.search(r"\?|\bесли\b", s, re.I)
+        needs_reply |= "?" in s
+        indirect = indirect_request(s)
         please = PLEASE.search(s)
-        if (
-            indirect
-            or please
-            or POLITE.match(s)
-            or re.search(
-                r"\b(прошу|пришлите|подготовьте|проверьте|согласуйте|подтвердите|отправьте|"
-                r"could you)\b",
-                s,
-                re.I,
-            )
-        ):
+        if indirect or please or POLITE.match(s) or DIRECT.search(s):
+            needs_reply = True
             if (indirect or please) and category == "Информация":
                 category = "Работа"
-            if original[:500] in requests:
+            if len(requests) >= 8 or original[:500] in requests:
                 continue
             requests.append(original[:500])
-            if len(requests) == 8:
-                break
     task = requests[0] if requests else None
     return dict(
-        version="rules-5",
+        version="rules-6",
         requests=requests,
         category=category,
         summary=" ".join(sentences[:2])[:350],
         task=task,
-        reply=bool(task or question),
+        reply=needs_reply,
         important=bool(re.search("срочно|важно|urgent|important", text, re.IGNORECASE)),
     )
 
