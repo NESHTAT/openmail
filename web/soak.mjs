@@ -24,6 +24,7 @@ try {
   const draft = page.getByLabel("Черновик", { exact: true });
   const rows = page.locator(".letters .letter");
   await expect(rows).toHaveCount(100);
+  const samples = [];
   const start = performance.now();
   for (let i = 0; i <= minutes; i++) {
     await delay(Math.max(0, start + i * 60000 - performance.now()));
@@ -54,25 +55,53 @@ try {
     });
     await expect(page.locator(".network-status")).toHaveCount(0);
     expect(errors).toEqual([]);
+    // Let the reader finish replacing the filtered message before measuring.
+    await expect(page.locator(".reader .body")).toContainText("План работы");
+    await delay(400);
     await cdp.send("HeapProfiler.collectGarbage");
     const heap = await cdp.send("Runtime.getHeapUsage");
     const dom = await cdp.send("Memory.getDOMCounters");
     const rss = Number(execFileSync("ps", ["-o", "rss=", "-p", String(pid)]));
-    console.log(
-      JSON.stringify({
-        cycle: i,
-        seconds: Math.round((performance.now() - start) / 1000),
-        engineMiB: +(rss / 1024).toFixed(1),
-        jsMiB: +(heap.usedSize / 2 ** 20).toFixed(1),
-        nodes: dom.nodes,
-        listeners: dom.jsEventListeners,
-      }),
-    );
+    const sample = {
+      cycle: i,
+      seconds: Math.round((performance.now() - start) / 1000),
+      engineMiB: +(rss / 1024).toFixed(1),
+      jsMiB: +(heap.usedSize / 2 ** 20).toFixed(1),
+      nodes: dom.nodes,
+      elements: await page.evaluate(
+        () => document.querySelectorAll("*").length,
+      ),
+      documents: dom.documents,
+      listeners: dom.jsEventListeners,
+    };
+    samples.push(sample);
+    console.log(JSON.stringify(sample));
   }
   await page.reload();
   await search.fill("Сирень");
   await expect(rows).toHaveCount(10);
   await expect(draft).toHaveValue(`Ответ ${minutes}`);
+  expect(errors).toEqual([]);
+  expect(samples.at(-1).seconds).toBeGreaterThanOrEqual(minutes * 60);
+  for (const key of [
+    "engineMiB",
+    "jsMiB",
+    "nodes",
+    "elements",
+    "documents",
+    "listeners",
+  ]) {
+    const values = samples.map((sample) => sample[key]);
+    console.log(
+      key,
+      JSON.stringify({
+        first: values[0],
+        min: Math.min(...values),
+        max: Math.max(...values),
+        last: values.at(-1),
+      }),
+    );
+  }
   console.log("Soak: draft after reload OK");
 } finally {
   await browser.close();

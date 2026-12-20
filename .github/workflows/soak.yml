@@ -1,0 +1,23 @@
+name: OpenMail Chromium soak
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --frozen
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - run: npx playwright install --with-deps chromium --only-shell
+        working-directory: web
+      - name: Two hours of search and offline drafts
+        run: uv run --locked python -m scripts.soak --minutes 120
