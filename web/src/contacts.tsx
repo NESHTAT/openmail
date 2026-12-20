@@ -5,7 +5,7 @@ import { Materials, search, useProjects } from "./projects";
 
 type Person = { address: string; name: string; count: number; latest: Message };
 
-function directory(mail: Message[]) {
+export function directory(mail: Message[]) {
   const people = new Map<string, Person>();
   for (const m of mail) {
     for (const [address, name] of Object.entries(m.contacts ?? {})) {
@@ -54,7 +54,7 @@ export function Contacts({
     [mail, selected],
   );
   const links = useMemo(
-    () => projects.data?.filter((p) => search(rows, p.terms).length),
+    () => projects.data?.filter((p) => search(rows, p).length),
     [rows, projects.data],
   );
   const needle = query.trim().toLowerCase();

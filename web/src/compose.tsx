@@ -20,9 +20,26 @@ import { Templates } from "./templates";
 import type { Message } from "./main";
 import "./compose.css";
 
-type Summary = { id: string; subject: string; updated: number };
+export const deliveryLabels = {
+  scheduled: "Запланировано",
+  sending: "Отправка начата · результат пока неизвестен",
+  failed: "Не отправлено · можно повторить",
+  unknown: "Статус неизвестен · проверьте у провайдера",
+  accepted: "Принято почтовым сервером",
+  demo: "Демо · без отправки",
+};
+type Delivery = keyof typeof deliveryLabels;
+type Summary = {
+  revision: number;
+  scheduled_at?: number | null;
+  id: string;
+  subject: string;
+  updated: number;
+  delivery: Delivery | null;
+};
 type FileItem = { name: string; image: string; data: string };
 type Content = {
+  references?: string[];
   to: string;
   cc: string;
   bcc: string;
@@ -30,12 +47,23 @@ type Content = {
   html: string;
 };
 type Draft = {
+  scheduled_at?: number | null;
+  delivery?: Delivery | null;
   id: string;
   revision: number;
   content: Content;
   files: FileItem[];
 };
+export type Source = { message: string; mode: "reply" | "all" | "forward" };
+const titles = {
+  reply: "Ответить",
+  all: "Ответить всем",
+  forward: "Переслать",
+};
 type Props = {
+  smtp?: string | null;
+  offline?: boolean;
+  source?: Source;
   account: string;
   login: string;
   id: string;
@@ -69,15 +97,26 @@ export function useLetters(account: string) {
 }
 export function Composer(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [textOnly, setTextOnly] = useState(false);
+  const { source } = props;
   const query = useQuery<Draft>({
-    queryKey: ["letter", props.account, props.id],
-    queryFn: () => api(path(props.account) + "/" + props.id),
-    enabled: props.id !== "new",
+    queryKey: ["letter", props.account, props.id, source, textOnly],
+    queryFn: async () =>
+      source
+        ? {
+            ...(await api(
+              `${path(props.account)}/prepare/${source.message}?mode=${source.mode}&text_only=${textOnly}`,
+              null,
+            )),
+            id: "new",
+          }
+        : api(path(props.account) + "/" + props.id),
+    enabled: !!source || props.id !== "new",
     gcTime: 0,
     staleTime: "static",
     refetchInterval: false,
   });
-  const initial = props.id === "new" ? empty : query.data;
+  const initial = !source && props.id === "new" ? empty : query.data;
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -87,7 +126,13 @@ export function Composer(props: Props) {
     <dialog
       ref={dialog}
       className="composer"
-      aria-label="Новое письмо"
+      aria-label={
+        initial?.delivery
+          ? "Исходящие"
+          : source
+            ? titles[source.mode]
+            : "Новое письмо"
+      }
       onCancel={(e) => {
         e.preventDefault();
         dialog.current
@@ -96,17 +141,182 @@ export function Composer(props: Props) {
       }}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      {initial ? (
-        <Editor {...props} initial={initial} />
+      {initial?.delivery && initial.delivery !== "failed" ? (
+        <Receipt
+          draft={initial}
+          status={initial.delivery}
+          account={props.account}
+          close={props.close}
+        />
+      ) : initial ? (
+        <Editor {...props} initial={initial} textOnly={textOnly} />
       ) : (
         <>
-          <p>{query.isError ? "Черновик недоступен." : "Открываю черновик…"}</p>
+          <p>
+            {query.isError
+              ? query.error.message
+              : source
+                ? "Готовлю письмо…"
+                : "Открываю черновик…"}
+          </p>
+          {source && query.isError && !textOnly && (
+            <button onClick={() => setTextOnly(true)}>
+              Только сохранённый текст, без адресатов и файлов
+            </button>
+          )}
           <button className="close-letter" onClick={props.close}>
             Закрыть
           </button>
         </>
       )}
     </dialog>
+  );
+}
+
+function Details({ draft }: { draft: Draft }) {
+  const { content, files } = draft;
+  return (
+    <div className="delivery-details">
+      {content.to && (
+        <p>
+          Кому: <bdi>{content.to}</bdi>
+        </p>
+      )}
+      {content.cc && (
+        <p>
+          Копия: <bdi>{content.cc}</bdi>
+        </p>
+      )}
+      {content.bcc && (
+        <p>
+          Скрытая копия: <bdi>{content.bcc}</bdi>
+        </p>
+      )}
+      <p>
+        Тема: <bdi>{content.subject || "Без темы"}</bdi>
+      </p>
+      <p>
+        Вложения: {files.length ? files.map((f) => f.name).join(", ") : "нет"}
+      </p>
+    </div>
+  );
+}
+
+function Receipt({
+  draft,
+  status,
+  account,
+  close,
+}: {
+  draft: Draft;
+  status: Delivery;
+  account: string;
+  close: () => void;
+}) {
+  const [error, warn] = useState("");
+  const [busy, lock] = useState(false);
+  const [clock, tick] = useState(() => Date.now());
+  const queued = status === "scheduled";
+  const current = useLetters(account).data?.find((r) => r.id === draft.id);
+  const changed =
+    current &&
+    (current.revision > draft.revision ||
+      (status === "sending" && current.delivery !== status));
+  const due = (draft.scheduled_at ?? 0) * 1000;
+  const seconds = Math.max(0, Math.ceil((due - clock) / 1000));
+  useEffect(() => {
+    if (!queued || changed) return;
+    const timer = setInterval(() => {
+      tick(Date.now());
+      if (Date.now() >= due)
+        void client.invalidateQueries(
+          { queryKey: ["letters", account], refetchType: "active" },
+          { cancelRefetch: false },
+        );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [queued, changed, due, account]);
+  async function cancelDelivery() {
+    lock(true);
+    try {
+      await api(`${path(account)}/${draft.id}/cancel`, {
+        revision: draft.revision,
+      });
+      void client.invalidateQueries({ queryKey: ["letters", account] });
+      close();
+    } catch (e) {
+      warn(failure(e));
+      lock(false);
+    }
+  }
+  async function remove() {
+    if (!confirm("Удалить локальную копию? Это не отменит отправку.")) return;
+    try {
+      await api(
+        `${path(account)}/${draft.id}/delete?revision=${draft.revision}`,
+        null,
+      );
+      void client.invalidateQueries({ queryKey: ["letters", account] });
+      close();
+    } catch (e) {
+      warn(failure(e));
+    }
+  }
+  return (
+    <>
+      <header>
+        <h2>Исходящие</h2>
+        <button className="close-letter" onClick={close}>
+          Закрыть
+        </button>
+      </header>
+      <strong role="status">
+        {changed
+          ? current.delivery
+            ? deliveryLabels[current.delivery]
+            : "Возвращено в черновики"
+          : deliveryLabels[status]}
+      </strong>
+      {queued && !changed && (
+        <div className="schedule-box">
+          <b>{new Date(due).toLocaleString("ru")}</b>
+          <p>
+            {seconds === 0
+              ? "Ожидает обработки"
+              : seconds <= 60
+                ? `До отправки: ${seconds} с`
+                : "Можно отменить до начала отправки."}
+          </p>
+          <button className="primary" disabled={busy} onClick={cancelDelivery}>
+            Отменить отправку
+          </button>
+          <small>Письмо вернётся в «Черновики».</small>
+        </div>
+      )}
+      {changed && (
+        <p>
+          Статус изменился. Откройте письмо заново для просмотра актуальной
+          версии.
+        </p>
+      )}
+      {["sending", "unknown"].includes(
+        changed ? (current.delivery ?? "") : status,
+      ) && (
+        <p>
+          Не отправляйте письмо повторно, пока не проверите результат.
+          Автоматического повтора нет.
+        </p>
+      )}
+      <Details draft={draft} />
+      <div
+        className="letter-body"
+        dangerouslySetInnerHTML={{ __html: clean(draft.content.html) }}
+      />
+      {!changed && !queued && status !== "sending" && (
+        <button onClick={remove}>Удалить локальную копию</button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 
@@ -129,13 +339,28 @@ const failure = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сохранения.";
 
 function Editor({
+  offline,
+  smtp,
+  source,
+  textOnly,
   account,
   login,
   initial,
   mail,
   close,
-}: Props & { initial: Draft }) {
+}: Props & { initial: Draft; textOnly: boolean }) {
   const editor = useRef<HTMLDivElement>(null);
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const [receipt, setReceipt] = useState<Draft>();
+  const [checking, check] = useState<Draft>();
+  const [later, plan] = useState(false);
+  const [when, setWhen] = useState("");
+  const date = new Date(when);
+  const validTime =
+    Number.isFinite(date.getTime()) &&
+    date.getTime() >= Date.now() + 15000 &&
+    date.getTime() <= Date.now() + 365 * 86400000;
+  const demo = smtp === "demo";
   const linkDialog = useRef<HTMLDialogElement>(null);
   const linkRange = useRef<Range | null>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -148,7 +373,7 @@ function Editor({
   const [text, updateText] = useState("");
   const [tips, review] = useState(false);
   const current = useRef(initial);
-  const saved = useRef(initial);
+  const saved = useRef(source ? empty : initial);
   const timer = useRef<number>(undefined);
   const pending = useRef<Promise<boolean> | null>(null);
   const reading = useRef(false);
@@ -158,6 +383,13 @@ function Editor({
   useEffect(() => {
     const node = editor.current!;
     node.innerHTML = clean(initial.content.html);
+    if (source) {
+      capture();
+      if (!textOnly && source.mode !== "forward" && initial.content.to) {
+        node.focus();
+        window.getSelection()?.collapse(node, 0);
+      }
+    }
     updateText(node.innerText);
     function prevent(e: BeforeUnloadEvent) {
       if (current.current !== saved.current || reading.current) {
@@ -270,7 +502,7 @@ function Editor({
       lock(false);
     }
   }
-  async function finish(action: "close" | "download" | "delete") {
+  async function finish(action: "close" | "download" | "delete" | "review") {
     if (busy) return;
     lock(true);
     try {
@@ -291,6 +523,13 @@ function Editor({
         return;
       }
       const { id, revision } = saved.current;
+      if (action === "review") {
+        plan(false);
+        setWhen("");
+        check(saved.current);
+        confirmation.current!.showModal();
+        return;
+      }
       const response = await fetch(
         `/api/${base}${id}/draft.eml?revision=${revision}`,
       );
@@ -309,6 +548,62 @@ function Editor({
       lock(false);
     }
   }
+  async function send() {
+    if (
+      !checking ||
+      busy ||
+      checking !== current.current ||
+      (later && !validTime)
+    )
+      return;
+    confirmation.current!.close();
+    lock(true);
+    tell(demo ? "Демонстрация…" : "Ставлю в очередь…");
+    try {
+      const { delivery, scheduled_at } = await api(
+        `${base}${checking.id}/send`,
+        {
+          revision: checking.revision,
+          confirmed: true,
+          smtp,
+          ...(later
+            ? { scheduled_at: date.getTime() / 1000 }
+            : demo
+              ? {}
+              : { grace: true }),
+        },
+      );
+      const result = {
+        ...checking,
+        revision: checking.revision + 1,
+        delivery,
+        scheduled_at,
+      };
+      current.current = saved.current = result;
+      if (delivery === "failed") {
+        tell("Не отправлено");
+        warn(
+          "Сервер не принял письмо. Проверьте адреса и доступ к SMTP. Письмо в «Исходящих».",
+        );
+      } else setReceipt(result);
+    } catch (e) {
+      tell("Проверьте исходящие");
+      warn(failure(e) + " Проверьте статус в «Исходящих» перед повтором.");
+    } finally {
+      check(undefined);
+      lock(false);
+      void refresh();
+    }
+  }
+  if (receipt?.delivery)
+    return (
+      <Receipt
+        draft={receipt}
+        status={receipt.delivery}
+        account={account}
+        close={close}
+      />
+    );
   const contacts = new Map<string, string>();
   for (const message of mail) {
     for (const [key, name] of Object.entries(message.contacts ?? {})) {
@@ -335,7 +630,7 @@ function Editor({
       }}
     >
       <header>
-        <h2>Новое письмо</h2>
+        <h2>{source ? titles[source.mode] : "Новое письмо"}</h2>
         <small role="status">{status}</small>
         <button
           className="close-letter"
@@ -348,6 +643,18 @@ function Editor({
       </header>
       <fieldset disabled={busy}>
         <small>Ящик: {login}</small>
+        {initial.delivery === "failed" && (
+          <strong>{deliveryLabels.failed}</strong>
+        )}
+        {source && (
+          <small>
+            {textOnly
+              ? "Только сохранённый текст. Проверьте полноту цитаты и добавьте адресатов вручную."
+              : source.mode === "forward"
+                ? "Проверьте цитату и вложения перед экспортом."
+                : "Проверьте адресатов, в том числе свои дополнительные адреса."}
+          </small>
+        )}
         {(["to", "cc", "bcc", "subject"] as const).map((key, i) => (
           <label className="letter-line" key={key}>
             {["Кому", "Копия", "Скрытая копия", "Тема"][i]}
@@ -561,7 +868,12 @@ function Editor({
           message={{
             account,
             subject: content.subject,
-            contacts: { [address]: contacts.get(address) ?? "" },
+            contacts:
+              /^[^@\s,;<>]+@[^@\s,;<>]+$/.test(address) &&
+              !content.cc.trim() &&
+              !content.bcc.trim()
+                ? { [address]: contacts.get(address) ?? "" }
+                : {},
           }}
           draft={text}
           insert={(value, replace) => {
@@ -585,9 +897,32 @@ function Editor({
             Адреса скрытой копии включены в EML. Не пересылайте сам файл.
           </small>
         )}
+        {offline && smtp && !demo && (
+          <small role="status">
+            Без сети. Сохраните черновик и отправьте его после подключения.
+          </small>
+        )}
         <div className="letter-buttons">
+          {smtp && (
+            <button
+              className="primary"
+              disabled={
+                (offline && !demo) ||
+                (!content.to.trim() &&
+                  !content.cc.trim() &&
+                  !content.bcc.trim())
+              }
+              onClick={() => finish("review")}
+            >
+              {demo
+                ? "Проверить отправку"
+                : saved.current.delivery === "failed"
+                  ? "Повторить отправку"
+                  : "Отправить"}
+            </button>
+          )}
           <button
-            className="primary"
+            className={smtp ? undefined : "primary"}
             disabled={
               !initial.revision &&
               !content.html &&
@@ -608,9 +943,91 @@ function Editor({
           </button>
         </div>
         <small>
-          Для отправки откройте файл в почтовом клиенте и выберите отправителя.
+          {demo
+            ? "В демоящике письмо никуда не отправляется."
+            : smtp
+              ? `Отправка через ${smtp} после подтверждения.`
+              : "SMTP недоступен. Для отправки откройте файл EML в почтовом клиенте."}
         </small>
       </fieldset>
+      <dialog
+        ref={confirmation}
+        aria-label="Подтверждение отправки"
+        onCancel={(e) => e.stopPropagation()}
+        onClose={() => check(undefined)}
+      >
+        <h2>{demo ? "Демонстрация отправки" : "Отправить письмо?"}</h2>
+        {offline && !demo && (
+          <p role="status">
+            Без сети. Дождитесь подключения для подтверждения отправки.
+          </p>
+        )}
+        <p>
+          {demo
+            ? "Письмо останется в OpenMail. Получатели его не увидят."
+            : `От: ${login} · ${smtp}`}
+        </p>
+        {checking && <Details draft={checking} />}
+        <div className="schedule-box">
+          <label>
+            Когда отправить
+            <select
+              value={later ? "later" : "now"}
+              onChange={(e) => plan(e.target.value === "later")}
+            >
+              <option value="now">
+                {demo ? "Проверить сейчас" : "Через 15 секунд"}
+              </option>
+              <option value="later">По расписанию</option>
+            </select>
+          </label>
+          {later && (
+            <>
+              <label>
+                Дата и время
+                <input
+                  type="datetime-local"
+                  value={when}
+                  onChange={(e) => setWhen(e.target.value)}
+                />
+              </label>
+              <small>
+                {validTime
+                  ? date.toLocaleString("ru", {
+                      dateStyle: "long",
+                      timeStyle: "long",
+                    })
+                  : "Выберите время от 15 секунд до года вперёд."}
+              </small>
+              <small>
+                На компьютере оставьте OpenMail запущенным. При задержке более
+                15 минут письмо не уйдёт.
+              </small>
+            </>
+          )}
+          {!demo && (
+            <small>До начала отправки можно отменить в «Исходящих».</small>
+          )}
+        </div>
+        <div className="letter-buttons">
+          <button autoFocus onClick={() => confirmation.current!.close()}>
+            Отмена
+          </button>
+          <button
+            className="primary"
+            disabled={busy || (offline && !demo) || (later && !validTime)}
+            onClick={send}
+          >
+            {later
+              ? demo
+                ? "Запланировать проверку"
+                : "Запланировать отправку"
+              : demo
+                ? "Проверить без отправки"
+                : "Подтвердить отправку"}
+          </button>
+        </div>
+      </dialog>
       {error && (
         <div role="alert">
           {error}

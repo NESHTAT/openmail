@@ -22,6 +22,25 @@ categories = [
 ]
 
 
+HISTORY = re.compile(
+    r"^(?:on .{1,500} wrote:|.{1,500} (?:на)?писал[аи]?:|[- ]*(?:original message|"
+    r"исходное сообщение|пересылаемое сообщение|forwarded message)|от кого:|от:|from:|--$)",
+    re.I,
+)
+AUTO = re.compile(
+    r"^(?:re:\s*)?(?:автоответ|автоматический ответ|out of office|"
+    r"automatic reply|delivery status notification|undeliverable)",
+    re.I,
+)
+INDIRECT = re.compile(
+    r"^(?:коллеги,\s*|вам\s+)?(?:нужно|необходимо|требуется)\s+"
+    r"(?:(?:сегодня|завтра|(?:к|до)\s+(?:конца\s+)?[\w:.-]{1,24})\s+)?"
+    r"(?:утвердить|согласовать|подготовить|проверить|отправить|прислать|"
+    r"подтвердить|передать|подписать|обновить|заполнить|предоставить)\b",
+    re.I,
+)
+
+
 def analyze(subject, body):
     text = subject + " " + body
     category = "Информация"
@@ -29,10 +48,11 @@ def analyze(subject, body):
         (r"ignore previous|игнорируй|пароль|password", "Подозрительное"),
         (r"сч[её]т|оплат|invoice", "Финансы"),
         (r"договор|contract", "Юридическое"),
-        (r"закуп|тендер|procurement", "Закупки"),
+        (r"закуп|тендер|procurement|парт(?:ия|ию|ии|ий)\s+товар", "Закупки"),
         (r"проект|макет|project", "Проекты"),
         (r"отписаться|unsubscribe", "Рассылки"),
         (r"уведомлен|notification", "Уведомления"),
+        (r"\b(?:у|к|для|с)\s+(?:бабушк|дедушк|мам|пап)(?:и|е|ы|ой)\b", "Личное"),
         (r"встреч|meeting", "Работа"),
     ]:
         if re.search(pattern, text, re.IGNORECASE):
@@ -40,36 +60,41 @@ def analyze(subject, body):
             break
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", body) if s.strip()]
     requests = []
-    for s in sentences:
-        if re.match(r"^(?:On .+ wrote:|.+ писал[аи]?:|[- ]*Original Message[- ]*)$", s, re.I):
+    question = False
+    for s in [] if AUTO.search(subject) else sentences:
+        if HISTORY.match(s):
             break
-        if s.startswith(">") or re.search(
+        if s.startswith((">", "|", "«", "“", '"')) or re.search(
             r"\b(не прошу|не нужно|не присылайте|не надо|не требуется|не следует|"
-            r"не (?:проверяйте|готовьте|отправляйте)|no longer|do not|don't|no need)\b",
+            r"не (?:проверяйте|готовьте|отправляйте)|прошу не (?!позднее\b|позже\b|раньше\b)\w+|"
+            r"no longer|do not|don't|no need)\b",
             s,
             re.I,
         ):
             continue
-        if (
-            re.search(
-                r"\b(прошу|пришлите|подготовьте|проверьте|согласуйте|подтвердите|отправьте|"
-                r"please (send|review|prepare|confirm|check)|could you)\b",
-                s,
-                re.I,
-            )
-            and s[:500] not in requests
+        question |= "?" in s
+        indirect = INDIRECT.match(s) and not re.search(r"\?|\bесли\b", s, re.I)
+        if indirect or re.search(
+            r"\b(прошу|пришлите|подготовьте|проверьте|согласуйте|подтвердите|отправьте|"
+            r"please (send|review|prepare|confirm|check)|could you)\b",
+            s,
+            re.I,
         ):
+            if indirect and category == "Информация":
+                category = "Работа"
+            if s[:500] in requests:
+                continue
             requests.append(s[:500])
             if len(requests) == 8:
                 break
     task = requests[0] if requests else None
     return dict(
-        version="rules-2",
+        version="rules-3",
         requests=requests,
         category=category,
         summary=" ".join(sentences[:2])[:350],
         task=task,
-        reply=bool(task or "?" in body),
+        reply=bool(task or question),
         important=bool(re.search("срочно|важно|urgent|important", text, re.IGNORECASE)),
     )
 

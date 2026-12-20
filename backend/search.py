@@ -6,9 +6,9 @@ from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from .db import accounts, documents, projects
+from .db import accounts, documents, projects, visible_folder
 from .db import messages as m
 
 KINDS = {
@@ -204,7 +204,7 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
     stmt = (
         select(
             m.c.id,
-            m.c.folder,
+            visible_folder.label("folder"),
             m.c.subject,
             m.c.sender,
             m.c.recipients,
@@ -216,7 +216,7 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         .where(
             accounts.c.owner == owner,
             m.c.account == account,
-            m.c.folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+            visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]),
         )
     )
     if filters.start:
@@ -231,6 +231,13 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         labels.append("от " + filters.sender)
     if filters.text:
         labels.append("«" + filters.text + "»")
+        if db.dialect.name == "sqlite" and filters.kind != "file":
+            # SQLite lower() is ASCII-only. Preserve excerpt's Unicode and newline semantics.
+            combined = m.c.subject + "\n" + m.c.body
+            candidate = func.instr(func.om_fold(combined), filters.text.casefold()) > 0
+            if filters.kind != "mail":
+                candidate |= func.json_array_length(m.c.files) > 0
+            stmt = stmt.where(candidate)
     if filters.amount is not None:
         sign = {"gte": "≥", "gt": ">", "lt": "<", "eq": "="}[filters.comparison]
         labels.append(f"{sign} {filters.amount} {filters.currency}")

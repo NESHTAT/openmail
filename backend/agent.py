@@ -5,11 +5,38 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from .db import accounts, documents, memory, projects
+from .db import accounts, documents, memory, projects, visible_folder, visible_unread
 from .db import messages as m
-from .followups import inferred_cards, report, scan, sent_hint
+from .followups import correspondents, inferred_cards, report, scan, sent_hint
 from .memory import entries
 from .search import AMOUNT, project_matches
+
+
+def suggested_reply(row):
+    prefs = row.pixel or {}
+    people = correspondents(row.recipients if row.folder == "SENT" else row.sender)
+    contact, name = next(iter(people.items())) if len(people) == 1 else ("", "")
+    tones = {v["contact"]: v["tone"] for v in prefs.get("contacts", [])}
+    tone = tones.get(contact, prefs.get("tone", "Деловой"))
+    if tone == "Кратко":
+        return "Спасибо! Какие детали важно учесть?"
+    greeting, body = {
+        "Деловой": (
+            "Здравствуйте",
+            f"Спасибо за письмо «{row.subject}». Подскажите, пожалуйста, какие детали важно учесть?",
+        ),
+        "Дружелюбный": (
+            "Привет",
+            f"Спасибо за письмо про «{row.subject}»! Что сейчас важнее всего?",
+        ),
+        "Официальный": (
+            "Добрый день",
+            f"Благодарю за информацию по теме «{row.subject}». Прошу уточнить детали.",
+        ),
+    }[tone]
+    if name and prefs.get("by_name", True):
+        greeting += ", " + name.split()[0]
+    return f"{greeting}! {body}"
 
 
 def weekly_review(db, owner, account, offset):
@@ -58,7 +85,7 @@ def weekly_review(db, owner, account, offset):
     stmt = (
         select(m.c.id, m.c.subject, m.c.sender, m.c.analysis, m.c.task, m.c.draft)
         .join(accounts)
-        .where(accounts.c.owner == owner, m.c.account == account, m.c.folder == "INBOX", recent)
+        .where(accounts.c.owner == owner, m.c.account == account, visible_folder == "INBOX", recent)
         .order_by(m.c.received.desc(), m.c.id)
     )
     for r in db.execute(stmt):
@@ -268,7 +295,7 @@ def project_details(db, owner, account, rows, now):
             .where(
                 accounts.c.owner == owner,
                 m.c.account == account,
-                m.c.folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+                visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]),
             )
             .order_by(documents.c.message, documents.c.part)
         )
@@ -479,7 +506,7 @@ def chat(db, owner, account, question, current, previous, offset=0, timezone_min
         if not target:
             return say("Откройте письмо или сначала найдите его через чат.")
         row = db.execute(
-            select(m)
+            select(m, accounts.c.pixel)
             .join(accounts)
             .where(accounts.c.owner == owner, m.c.account == account, m.c.id == target)
         ).first()
@@ -492,10 +519,7 @@ def chat(db, owner, account, question, current, previous, offset=0, timezone_min
         if "кто " in q:
             answer = f"Отправитель: {row.sender}."
         elif "что ответить" in q:
-            answer = (
-                row.draft
-                or f"Вариант ответа:\nЗдравствуйте! Спасибо за письмо «{row.subject}». Подскажите, пожалуйста, какие детали важно учесть?"
-            )
+            answer = row.draft or "Вариант ответа:\n" + suggested_reply(row)
         elif "просят" in q or "хотят" in q:
             answer = (
                 "\n".join(f"• {task}" for task in tasks) or "Не нашёл явных просьб в этом письме."
@@ -533,7 +557,7 @@ def ask(db, owner, account, question):
         .where(
             accounts.c.owner == owner,
             m.c.account == account,
-            m.c.folder.in_(["INBOX", "SENT", "ARCHIVE"]),
+            visible_folder.in_(["INBOX", "SENT", "ARCHIVE"]),
         )
     )
     attachment = re.match(
@@ -547,7 +571,7 @@ def ask(db, owner, account, question):
             .where(
                 accounts.c.owner == owner,
                 m.c.account == account,
-                m.c.folder.in_(["INBOX", "SENT", "ARCHIVE"]),
+                visible_folder.in_(["INBOX", "SENT", "ARCHIVE"]),
             )
             .order_by(m.c.received.desc(), documents.c.part)
         )
@@ -594,7 +618,7 @@ def ask(db, owner, account, question):
         return {"title": "Подтверждённая память", "sources": hits}
     if re.search(r"непрочитан|новые письма|unread", q):
         title = "Непрочитанные письма"
-        stmt = stmt.where(m.c.unread == 1, m.c.folder == "INBOX")
+        stmt = stmt.where(visible_unread == 1, visible_folder == "INBOX")
 
         def select_text(r):
             return r.analysis["summary"] or r.sender
@@ -611,7 +635,7 @@ def ask(db, owner, account, question):
                 f"{r.task}: {r.analysis['task']}" if r.task in ("принято", "предложено") else None
             )
     elif re.search("недел|сегодня|сводк|digest|today|week", q):
-        stmt = stmt.where(m.c.folder == "INBOX")
+        stmt = stmt.where(visible_folder == "INBOX")
         now = datetime.now(UTC)
         week = bool(re.search("недел|week", q))
         since = (

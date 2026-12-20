@@ -92,12 +92,42 @@ def hosts():
     return [h.strip().lower() for h in os.getenv("IMAP_HOSTS", "").split(",") if h.strip()]
 
 
+def desktop_custom_imap():
+    return os.getenv("OPENMAIL_DESKTOP_CUSTOM_IMAP") == "1"
+
+
+def custom_host(host):
+    if not 1 <= len(host) <= 253 or host in PROVIDERS:
+        return False
+    labels = host.split(".")
+    return (
+        len(labels) >= 2
+        and labels[-1].isalpha()
+        and len(labels[-1]) >= 2
+        and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s) for s in labels)
+    )
+
+
 def resolve(host):
-    if host not in hosts() or not re.fullmatch(r"[a-z0-9.-]+", host):
+    allowed = host in hosts() or (desktop_custom_imap() and custom_host(host))
+    if not allowed or not re.fullmatch(r"[a-z0-9.-]+", host):
         raise ValueError()
+    return public_address(host, 993)
+
+
+def permitted(host, protocol):
+    setting = os.getenv(protocol + "_HOSTS")
+    return custom_host(host) and (
+        desktop_custom_imap()
+        if setting is None
+        else host in [s.strip().lower() for s in setting.split(",")]
+    )
+
+
+def public_address(host, port):
     addresses = [
         ipaddress.ip_address(x[4][0])
-        for x in socket.getaddrinfo(host, 993, type=socket.SOCK_STREAM)
+        for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     ]
     if not addresses or any(
         not ip.is_global or ip.is_multicast or getattr(ip, "ipv4_mapped", None) for ip in addresses
@@ -194,19 +224,12 @@ class Imap:
                 return item[1]
         raise OSError()
 
-    def attachment(self, epoch, uid, part, name, folder="INBOX"):
+    def attachment(self, epoch, uid, part, name, folder="INBOX", digest=None):
         with self.inbox(folder) as (client, current):
             if epoch != current:
                 raise ValueError()
             raw = self.fetch(client, uid)
-        msg = BytesParser(policy=policy.default).parsebytes(raw)
-        files = [p for p in msg.walk() if p.get_filename()]
-        if not 0 <= part < len(files) or files[part].get_filename() != name:
-            raise ValueError()
-        data = files[part].get_payload(decode=True)
-        if not data or files[part].defects:
-            raise ValueError()
-        return data
+        return extract_attachment(raw, part, name, digest)
 
     def snapshot(self, days, known, folder="INBOX", deadline=None, recheck=frozenset()):
         deadline = deadline or time.monotonic() + 120
@@ -259,3 +282,16 @@ class Imap:
             if set(flags) != set(ids):
                 raise OSError()
             return epoch, flags, fresh, retained
+
+
+def extract_attachment(raw, part, name, digest=None):
+    if digest and hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError()
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    files = [p for p in msg.walk() if p.get_filename()]
+    if not 0 <= part < len(files) or files[part].get_filename() != name:
+        raise ValueError()
+    data = files[part].get_payload(decode=True)
+    if not data or files[part].defects:
+        raise ValueError()
+    return data

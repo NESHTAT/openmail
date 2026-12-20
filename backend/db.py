@@ -4,11 +4,14 @@ from sqlalchemy import (
     JSON,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     MetaData,
     Table,
     UniqueConstraint,
+    case,
     create_engine,
     event,
+    func,
 )
 from sqlalchemy import BigInteger as I
 from sqlalchemy import Column as C
@@ -22,6 +25,7 @@ if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def enable_fk(db, _):
         db.execute("PRAGMA foreign_keys=ON")
+        db.create_function("om_fold", 1, str.casefold, deterministic=True)
 
 
 schema = MetaData()
@@ -72,14 +76,23 @@ accounts = Table(
     owner(),
     C("host", T),
     C("login", T),
+    C("protocol", T),
+    C("smtp_host", T),
+    C("smtp_port", I),
+    C("smtp_login", T),
+    C("smtp_sender", T),
+    C("smtp_secret", T),
     C("oauth", T),
     C("folders", JSON),
+    C("local_folders", JSON),
     C("move_candidates", JSON),
     C("inbox_cursor", JSON),
     C("rules", JSON),
     C("rules_revision", I, nullable=False, server_default="0"),
     C("replies", JSON),
     C("replies_revision", I, nullable=False, server_default="0"),
+    C("pixel", JSON),
+    C("pixel_revision", I, nullable=False, server_default="0"),
     C("secret", T),
     C("days", I),
     C("state", T),
@@ -107,6 +120,7 @@ messages = Table(
     C("epoch", T),
     C("uid", I),
     C("mime_sha256", T),
+    C("ews_id", T),
     C("sender", T),
     C("recipients", T),
     C("subject", T),
@@ -115,6 +129,9 @@ messages = Table(
     C("body", T),
     C("files", JSON),
     C("unread", I),
+    C("local_unread", I),
+    C("local_folder", T),
+    C("local_revision", I, nullable=False, server_default="0"),
     C("analysis", JSON),
     C("category", T),
     C("task", T),
@@ -122,12 +139,25 @@ messages = Table(
     UniqueConstraint("account", "folder", "epoch", "uid"),
 )
 
+Index("ix_mail_order", messages.c.account, messages.c.received.desc(), messages.c.id)
+Index("ix_mail_thread", messages.c.account, messages.c.thread)
+
+# Keep the provider's folder and flags intact for synchronization and MIME retrieval.
+visible_folder = case(
+    (messages.c.local_folder.like("local:%"), "ARCHIVE"),
+    else_=func.coalesce(messages.c.local_folder, messages.c.folder),
+)
+visible_unread = func.coalesce(messages.c.local_unread, messages.c.unread)
+
 letters = Table(
     "letters",
     schema,
     pk(),
     C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True),
     C("content", JSON, nullable=False),
+    C("delivery", T),
+    C("scheduled_at", I, index=True),
+    C("scheduled_route", T),
     C("files", JSON, nullable=False),
     C("revision", I, nullable=False),
     C("updated", I, nullable=False),
@@ -174,3 +204,20 @@ memory = Table(
         ["message", "part"], ["documents.message", "documents.part"], ondelete="CASCADE"
     ),
 )
+
+# SQLite serializes writers, so the sequence also follows commit order.
+if engine.dialect.name == "sqlite":
+    from .mail_log import create_log, register_log
+
+    mail_log = create_log(schema)
+    event.listen(schema, "after_create", register_log)
+elif engine.dialect.name == "postgresql":
+    from .mail_log import create_log
+
+    mail_log = create_log(schema, I)
+    mail_clock = Table(
+        "mail_clock",
+        schema,
+        C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True),
+        C("seq", I, nullable=False),
+    )

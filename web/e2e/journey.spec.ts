@@ -1,5 +1,153 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { organize } from "./organize";
+
+test("Exchange: свой сервер, формат адреса и проверка до сохранения", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    await page.route("**/api/me", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          custom_imap: true,
+          ews_enabled: true,
+          hosts: ["outlook.office365.com"],
+        },
+      });
+    });
+    let ews = false;
+    await page.route("**/api/accounts", async (route) => {
+      expect(route.request().postDataJSON()).toEqual({
+        ...(ews ? { protocol: "ews" } : {}),
+        login: "CORP\\demo",
+        password: "fixture",
+        host: "mail.example.org",
+        days: 7,
+        exchange: true,
+      });
+      await route.fulfill({
+        status: 400,
+        json: { detail: "Exchange отклонил вход." },
+      });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin + "/app");
+    await page.getByLabel("Адрес почты или логин").fill("CORP\\demo");
+    await page.getByRole("button", { name: /Выберите сервер IMAP/ }).click();
+    await page
+      .getByRole("menuitemradio", { name: "Exchange — свой сервер" })
+      .click();
+    const host = page.getByLabel("Сервер Exchange");
+    await host.fill("https://mail.example.org/owa");
+    await expect(page.getByRole("alert")).toContainText("без порта и пути");
+    await expect(page.getByLabel("Пароль Exchange")).toHaveCount(0);
+    await host.fill("Mail.Example.org");
+    await page.getByLabel("Пароль Exchange").fill("fixture");
+    await page.getByRole("button", { name: "Проверить и подключить" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Exchange отклонил вход.");
+    await host.fill("other.example.org");
+    await expect(page.getByLabel("Пароль Exchange")).toHaveValue("");
+    ews = true;
+    await page.getByRole("button", { name: "EWS · HTTPS" }).click();
+    await host.fill("http://mail.example.org/EWS/Exchange.asmx");
+    await expect(page.getByLabel("Пароль Exchange")).toHaveCount(0);
+    await host.fill("https://mail.example.org/EWS/Exchange.asmx");
+    await page.getByLabel("Пароль Exchange").fill("fixture");
+    await page.getByRole("button", { name: "Проверить и подключить" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Exchange отклонил вход.");
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
+
+test("Настройки SMTP: отдельный пароль и адрес отправителя", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    const box = await (await post("accounts", { demo: true })).json();
+    let saved = false;
+    await page.route("**/api/me", async (route) => {
+      const response = await route.fetch();
+      const me = await response.json();
+      Object.assign(
+        me.accounts[0],
+        { host: "mail.example.org", protocol: "ews", login: "CORP\\demo" },
+        saved
+          ? {
+              smtp_host: "smtp.example.org",
+              smtp_port: 465,
+              smtp_sender: "demo@example.org",
+            }
+          : {},
+      );
+      await route.fulfill({ response, json: { ...me, smtp_enabled: true } });
+    });
+    await page.route("**/api/smtp/" + box, async (route) => {
+      expect(route.request().postDataJSON()).toEqual({
+        host: "smtp.example.org",
+        port: 465,
+        sender: "demo@example.org",
+        login: "CORP\\demo",
+        password: "fixture",
+      });
+      saved = true;
+      await route.fulfill({ json: null });
+    });
+    await page.goto(origin + "/app");
+    await page.getByRole("button", { name: "Настройки", exact: true }).click();
+    await page.getByRole("button", { name: "Почта", exact: true }).click();
+    await page.getByText("Свой SMTP", { exact: true }).click();
+    await page.getByLabel("Сервер SMTP").fill("smtp.example.org");
+    await page.getByLabel("Защита соединения").selectOption("465");
+    await page.getByLabel("Адрес отправителя").fill("demo@example.org");
+    await page.getByLabel("Пароль SMTP").fill("fixture");
+    await page.getByText("Проверить и сохранить SMTP").click();
+    await expect(page.locator(".smtp-settings summary")).toContainText(
+      "smtp.example.org:465",
+    );
+    await expect(page.getByLabel("Пароль SMTP")).toHaveValue("");
+    await page.unrouteAll({ behavior: "wait" });
+    await test.step("Локальная папка, массовый перенос и отмена", () =>
+      organize(page, origin));
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
 
 test("Регистрация без SMTP → onboarding → task → draft → reload → removal", async ({
   page,

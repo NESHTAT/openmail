@@ -50,7 +50,7 @@ const tabs = [
   ],
 ];
 
-const groups = [
+export const groups = [
   [
     "Почта",
     [
@@ -61,6 +61,7 @@ const groups = [
       ["Важные", "Важные", Star],
       ["Ждут ответа", "Ждут ответа", MessageCircleReply],
       ["Черновики", "Черновики", FilePenLine],
+      ["Исходящие", "Исходящие", Send],
       ["Вложения", "Вложения", Paperclip],
       ["Отправленные", "Отправленные", Send],
       ["Архив", "Архив", Archive],

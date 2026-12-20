@@ -1,6 +1,195 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
+test("Быстрый поиск: команды, контакты, файлы и клавиатура", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    expect((await post("accounts", { demo: true })).ok()).toBeTruthy();
+    await test.step("Страницы списка и поиск за пределами первой сотни", async () => {
+      await page.route("**/api/mail/*", async (route) => {
+        const [row] = await (
+          await route.fetch({
+            headers: {
+              ...route.request().headers(),
+              accept: "application/json",
+            },
+          })
+        ).json();
+        await route.fulfill({
+          json: Array.from({ length: 205 }, (_, i) => ({
+            ...row,
+            id: `mail-${i}`,
+            thread: `thread-${i}`,
+            subject: `Запись ${i + 1}`,
+          })),
+        });
+      });
+      await page.goto(origin + "/app");
+      const rows = page.locator(".letters .letter");
+      const next = page.getByRole("button", {
+        name: "Следующая страница писем",
+      });
+      await expect(rows).toHaveCount(100);
+      await next.click();
+      await expect(rows.first()).toContainText("Запись 101");
+      await next.click();
+      await expect(rows).toHaveCount(5);
+      await expect(next).toBeDisabled();
+      const jump = page.getByLabel("Страница писем", { exact: true });
+      await jump.fill("1");
+      await jump.press("Enter");
+      await expect(rows.first()).toContainText("Запись 1");
+      const search = page.getByLabel("Поиск по почте", { exact: true });
+      await search.fill("Запись 203");
+      await expect(rows).toHaveCount(1);
+      await expect(page.locator(".reader h2").first()).toHaveText("Запись 203");
+      await search.clear();
+      await expect(rows).toHaveCount(100);
+      await expect(jump).toHaveValue("1");
+      await page.unroute("**/api/mail/*");
+    });
+    await page.goto(origin + "/app");
+    await test.step("Оформление: пример, сохранение и сброс", async () => {
+      const click = (name: string) =>
+        page.getByRole("button", { name, exact: true }).click();
+      const body = page.locator(".reader .body");
+      const first = page.locator(".letters .letter").first();
+      await expect(body).toHaveCSS("font-size", "15px");
+      await click("Настройки");
+      await click("Тёмная");
+      await click("Зелёный");
+      await click("Плотно");
+      await click("Без текста");
+      await click("22");
+      await expect(page.locator(".look-body")).toHaveCSS("font-size", "22px");
+      await expect(page.locator(".look-row")).toHaveCSS(
+        "background-color",
+        "rgb(32, 61, 55)",
+      );
+      await expect(page.locator(".look-row .mail-snippet")).toBeHidden();
+      await page.setViewportSize({ width: 375, height: 720 });
+      expect(
+        await page
+          .locator(".preferences")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBeTruthy();
+      await page.setViewportSize({ width: 1280, height: 840 });
+      await click("Назад");
+      await page.reload();
+      await expect(body).toHaveCSS("font-size", "22px");
+      await expect(first).toHaveCSS("padding-top", "8px");
+      await expect(first.locator(".mail-snippet")).toBeHidden();
+      await expect(page.locator(".selected-letter")).toHaveCSS(
+        "background-color",
+        "rgb(32, 61, 55)",
+      );
+      await click("Настройки");
+      await click("Сбросить оформление");
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        "system",
+      );
+      await click("Назад");
+      await expect(body).toHaveCSS("font-size", "15px");
+      await expect(first.locator(".mail-snippet")).toBeVisible();
+    });
+    const filter = page.getByPlaceholder("Поиск по почте");
+    await filter.fill("нет такого письма");
+    const quick = page.getByRole("dialog", { name: "Быстрый поиск" });
+    const field = quick.getByRole("combobox");
+    await page.keyboard.press("Control+k");
+    await expect(field).toBeFocused();
+    await field.fill("такой фразы точно нет");
+    await expect(quick.getByRole("status")).toContainText("Ничего не найдено");
+    await field.press("Escape");
+    await expect(quick).toBeHidden();
+    await expect(filter).toHaveValue("нет такого письма");
+    await page.keyboard.press("Meta+k");
+    await field.fill("СЧЕТ");
+    await field.press("Enter");
+    await expect(page.locator(".reader h2")).toContainText("Счёт за печать");
+    await expect(filter).toHaveValue("");
+    await page.keyboard.press("Control+k");
+    await field.fill("мирова");
+    await expect(quick.getByRole("option")).toHaveCount(2);
+    await field.press("ArrowDown");
+    await expect(quick.getByRole("option", { selected: true })).toContainText(
+      "Орбита",
+    );
+    await field.press("ArrowUp");
+    await field.press("Enter");
+    await expect(
+      page
+        .locator(".project-options strong")
+        .filter({ hasText: /анна мирова/i }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    const trigger = page.getByRole("button", {
+      name: "Быстрый поиск",
+      exact: true,
+    });
+    await trigger.click();
+    await field.fill("экраНОВ.csv");
+    expect(
+      await quick.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await quick.getByRole("option", { name: /План экранов/ }).click();
+    await expect(page.locator("#part-0")).toBeInViewport();
+    await page
+      .getByRole("button", { name: "Предпросмотр: План экранов.csv" })
+      .click();
+    const preview = page.locator("dialog.file-preview[open]");
+    await expect(preview.getByRole("cell", { name: "Каталог" })).toBeVisible();
+    await expect(
+      preview.getByRole("cell", { name: "03", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Предпросмотр: Скан заказа.jpg" })
+      .click();
+    const image = preview.getByRole("img");
+    await expect
+      .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBeGreaterThan(0);
+    await preview.getByRole("button", { name: "Увеличить" }).click();
+    await expect(preview).toContainText("150%");
+    expect(
+      await preview.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await preview.getByRole("button", { name: "Закрыть предпросмотр" }).click();
+    await expect(page.locator(".file-preview img")).toHaveCount(0);
+    await trigger.click();
+    await field.fill("Написать");
+    await field.press("Enter");
+    await expect(
+      page.getByRole("dialog", { name: "Новое письмо" }),
+    ).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await expect(quick).toBeHidden();
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
+
 test("Умный поиск: фильтры, переход к файлу и запрос в чате", async ({
   page,
 }) => {

@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -52,9 +53,12 @@ def inbox_cursor(previous, scan, pending):
     return cursor
 
 
-def tick():
-    lease = secrets.token_hex()
+def claim(lease):
     with engine.begin() as c:
+        if c.dialect.name == "sqlite":
+            # FOR UPDATE is ignored by SQLite. Serialize only the short claim,
+            # never the remote connection or the download.
+            c.exec_driver_sql("BEGIN IMMEDIATE")
         row = c.execute(
             select(a)
             .where(a.c.host != "", a.c.due <= now())
@@ -63,12 +67,20 @@ def tick():
             .with_for_update(skip_locked=True)
         ).first()
         if not row:
-            return False
+            return None
         c.execute(
             a.update()
             .where(a.c.id == row.id)
             .values(lease=lease, due=now() + 180, state="Синхронизация")
         )
+        return row
+
+
+def tick():
+    lease = secrets.token_hex()
+    row = claim(lease)
+    if not row:
+        return False
     guard = (a.c.id == row.id) & (a.c.owner == row.owner) & (a.c.lease == lease)
     try:
         client = mailbox(row)
@@ -89,9 +101,9 @@ def tick():
                 known = {
                     (r.epoch, r.uid): r
                     for r in c.execute(
-                        select(m.c.id, m.c.uid, m.c.epoch, m.c.unread, m.c.mime_sha256).where(
-                            m.c.account == row.id, m.c.folder == folder
-                        )
+                        select(
+                            m.c.id, m.c.uid, m.c.epoch, m.c.unread, m.c.mime_sha256, m.c.ews_id
+                        ).where(m.c.account == row.id, m.c.folder == folder)
                     )
                 }
             try:
@@ -102,7 +114,14 @@ def tick():
                     if r.mime_sha256 is None and folder in ("INBOX", "ARCHIVE") and archive_enabled
                 }
                 staged = {(e, uid) for e, uid, _ in candidates.get(folder, [])}
-                snapshot = client.snapshot(row.days, set(known) | staged, folder, deadline, recheck)
+                if row.protocol == "ews":
+                    snapshot = client.scan(
+                        row.days, known, folder, deadline, (row.inbox_cursor or {}).get("high", 0)
+                    )
+                else:
+                    snapshot = client.snapshot(
+                        row.days, set(known) | staged, folder, deadline, recheck
+                    )
             except AuthorizationExpired:
                 raise
             except Exception as exc:
@@ -116,6 +135,8 @@ def tick():
             if folder != "INBOX":
                 folders[folder] = "ready"
         with engine.begin() as c:
+            if c.dialect.name == "sqlite":
+                c.exec_driver_sql("BEGIN IMMEDIATE")
             if not c.scalar(select(a.c.id).where(guard).with_for_update()):
                 return True
             # No IMAP calls under the lock. A move and both folder snapshots
@@ -152,7 +173,13 @@ def tick():
                 a.update()
                 .where(guard)
                 .values(
-                    state=("Повторите вход" if row.oauth else "Обновите пароль IMAP")
+                    state=(
+                        "Повторите вход"
+                        if row.oauth
+                        else "Обновите пароль EWS"
+                        if row.protocol == "ews"
+                        else "Обновите пароль IMAP"
+                    )
                     if expired
                     else "Ошибка подключения или чтения",
                     lease=None,
@@ -259,6 +286,8 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
                 m.delete().where(
                     m.c.id == r.id,
                     (m.c.draft.is_(None)) | (m.c.draft == ""),
+                    m.c.local_folder.is_(None),
+                    m.c.local_unread.is_(None),
                     (m.c.task.is_(None)) | (m.c.task == "предложено"),
                     m.c.category.is_(None),
                     ~select(memory.c.id).where(memory.c.message == r.id).exists(),
@@ -281,7 +310,27 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
     return any((epoch, i) not in known and i not in fresh for i in flags)
 
 
+def outbox():
+    from .compose import dispatch_due
+
+    while True:
+        try:
+            if not dispatch_due():
+                time.sleep(1)
+        except Exception:
+            print('{"event":"outbox_unavailable"}', flush=True)
+            time.sleep(5)
+
+
 def run(heartbeat=False):
+    # A slow mailbox sync must not block cancellation or scheduled delivery.
+    threading.Thread(target=outbox, name="outbox", daemon=True).start()
+    if engine.dialect.name == "sqlite":
+        threading.Thread(target=sync_loop, name="second-mailbox", daemon=True).start()
+    sync_loop(heartbeat)
+
+
+def sync_loop(heartbeat=False):
     while True:
         try:
             worked = tick()

@@ -13,6 +13,7 @@ from .db import engine
 from .db import messages as m
 from .documents import FORMATS
 from .mail_oauth import mailbox
+from .preview import preview
 
 router = APIRouter(prefix="/api/documents")
 DEMO_NAME = "План экранов.csv"
@@ -28,6 +29,10 @@ def owned(db, owner, message, lock=False):
             m.c.epoch,
             m.c.folder,
             m.c.files,
+            m.c.mime_sha256,
+            m.c.ews_id,
+            a.c.protocol,
+            a.c.smtp_sender,
             a.c.host,
             a.c.login,
             a.c.secret,
@@ -56,8 +61,7 @@ def forget(message: str, part: int, u=Depends(user)):
         db.execute(d.delete().where(d.c.message == message, d.c.part == part))
 
 
-@router.post("/{message}/{part}")
-def read_document(message: str, part: int, request: Request, u=Depends(user)):
+def load(message, part, request, u, *, index):
     with engine.connect() as db:
         row = owned(db, u.id, message)
         if not 0 <= part < len(row.files):
@@ -66,12 +70,16 @@ def read_document(message: str, part: int, request: Request, u=Depends(user)):
         kind = filename.rsplit(".", 1)[-1].lower()
         if kind not in FORMATS or not re.fullmatch(r"[^/\\:\x00-\x1f]+[.][a-zA-Z]+", filename):
             raise HTTPException(415, "Формат или имя файла не поддерживаются")
-        if db.scalar(select(d.c.message).where(d.c.message == message, d.c.part == part)):
+        if index and db.scalar(select(d.c.message).where(d.c.message == message, d.c.part == part)):
             return
-    throttle(request, u.email, "document")
+    throttle(
+        request, u.email, "document" if index or kind in ("docx", "xlsx", "pdf") else "preview"
+    )
     if row.host:
         try:
-            data = mailbox(row).attachment(row.epoch, row.uid, part, filename, row.folder)
+            data = mailbox(row).attachment(
+                row.epoch, row.uid, part, filename, row.folder, row.mime_sha256
+            )
         except Exception:
             raise HTTPException(409, "Обновите почту и проверьте доступ к источнику") from None
     elif filename == DEMO_NAME:
@@ -80,6 +88,29 @@ def read_document(message: str, part: int, request: Request, u=Depends(user)):
         data = Path(__file__).with_name("demo-scan.jpg").read_bytes()
     else:
         raise HTTPException(404)
+    return kind, data
+
+
+@router.post("/{message}/{part}/preview")
+def view_document(message: str, part: int, request: Request, u=Depends(user)):
+    kind, data = load(message, part, request, u, index=False)
+    try:
+        return preview(kind, data)
+    except OSError:
+        raise HTTPException(503, "Для этого формата нужен серверный обработчик OpenMail.") from None
+    except ValueError:
+        raise HTTPException(
+            422,
+            "Не удалось показать файл. Проверьте формат и размер: до 1 МБ, изображения до 12 Мп.",
+        ) from None
+
+
+@router.post("/{message}/{part}")
+def read_document(message: str, part: int, request: Request, u=Depends(user)):
+    source = load(message, part, request, u, index=True)
+    if source is None:
+        return
+    kind, data = source
     try:
         text = sandbox.request(kind, data)
     except OSError:

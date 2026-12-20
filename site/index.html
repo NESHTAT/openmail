@@ -76,6 +76,10 @@
             <a class="cta" href="#install">Скачать</a>
             <a href="#example">Попробовать пример</a>
           </div>
+          <div class="build-info" hidden>
+            <span id="build-format"></span>
+            <a href="#install">Другие системы</a>
+          </div>
         </div>
         <div class="arc" aria-hidden="true">
           <img src="arc.webp" width="1600" height="1600" alt="" />
@@ -250,13 +254,13 @@
       <h2>Установка</h2>
       <strong id="release">Приложение готовится к выпуску</strong>
       <p><strong>Mac с Apple Silicon · macOS 13+</strong><br />
-        На Mac откройте DMG и перенесите OpenMail в «Программы». В меню OpenMail можно включить автоматическую проверку обновлений. У альфа-версии нет нотариализации Apple, macOS может заблокировать запуск.
+        Откройте DMG и перенесите OpenMail в «Программы». Автопроверка обновлений доступна в меню OpenMail. Альфа-версия без нотариализации Apple: macOS может заблокировать запуск.
       </p>
       <p><strong>Windows</strong><br />
-        Распакуйте ZIP целиком и запустите OpenMail.exe из папки OpenMail.</p>
+        Распакуйте весь ZIP и запустите OpenMail.exe из папки OpenMail.</p>
       <p><strong>Ubuntu 24.04</strong><br />
-        Установите пакет DEB и откройте OpenMail из списка приложений.</p>
-      <p>Выберите «Открыть демонстрацию», чтобы попробовать Пикселя без доступа к вашей почте.</p>
+        Установите DEB и откройте OpenMail из меню приложений.</p>
+      <p>«Открыть демонстрацию» — попробовать Пикселя без подключения почты.</p>
     </dialog>
     <dialog id="questions" aria-label="Вопросы">
       <h2>Вопросы</h2>
@@ -285,7 +289,7 @@
       </details>
       <details>
         <summary>Кто отправляет ответы?</summary>
-        <p>Вы. OpenMail готовит черновики и не отправляет письма.</p>
+        <p>Вы. Для поддерживаемых ящиков OpenMail показывает адресатов и вложения и ждёт подтверждения отправки. Демо работает без отправки.</p>
       </details>
       <div class="links">
         <a href="ARCHITECTURE.md">Архитектура ↗</a

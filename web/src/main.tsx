@@ -1,16 +1,22 @@
-import { useState, useEffect, useRef } from "react";
-import { api, client, fields, useAction } from "./client";
+import { useState, useEffect, useRef, useMemo } from "react";
+import { api, client, fields, useAction, useOffline } from "./client";
 import { Memory, Remember, Deadlines } from "./memory";
 import { AddEvent, Calendar, TodayEvents } from "./calendar";
 import { Auth, Brand } from "./auth";
 import { Sidebar, sectionLabel } from "./sidebar";
+import { Actions, useSelection } from "./organize";
+import { Preview } from "./preview";
 import { Settings } from "./settings";
+import { initAppearance } from "./appearance";
+import { contactKey, preferred, usePixel } from "./pixel";
 import { Projects } from "./projects";
 import { Contacts } from "./contacts";
 import { SmartSearch } from "./search";
+import { QuickSearch } from "./quick-search";
+import { listMail, useBodyHits, withDraft } from "./mail-list";
 import { Sorting, categoryOf } from "./rules";
 import { Templates } from "./templates";
-import { Composer, useLetters } from "./compose";
+import { Composer, useLetters, deliveryLabels, type Source } from "./compose";
 import type { Review } from "./chat";
 import { useMailNotifications } from "./notifications";
 import { Chat } from "./chat";
@@ -25,6 +31,9 @@ import {
 import { MotionConfig, motion } from "motion/react";
 import {
   Inbox,
+  Reply,
+  ReplyAll,
+  Forward,
   FilePenLine,
   FileImage,
   FileSpreadsheet,
@@ -55,6 +64,13 @@ import "./workspace.css";
 import "./sidebar.css";
 
 type Account = {
+  local_folders?: Record<string, string> | null;
+  protocol?: string | null;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_sender?: string | null;
+  smtp_login?: string | null;
+  smtp?: string | null;
   next_event?: string | null;
   next_due?: string | null;
   arrival?: number | null;
@@ -69,9 +85,14 @@ type Account = {
   last_sync: number;
 };
 export type Me = {
+  desktop?: boolean;
   email: string;
   accounts: Account[];
   hosts: string[];
+  custom_imap?: boolean;
+  document_parser?: boolean;
+  ews_enabled?: boolean;
+  smtp_enabled?: boolean;
   providers: Record<string, string[]>;
   oauth: Record<string, { host: string; configured: boolean }>;
   categories: string[];
@@ -84,6 +105,10 @@ export type Me = {
   };
 };
 export type Message = {
+  local_revision: number;
+  local_folder: string | null;
+  source_folder: string;
+  local_unread: number | null;
   contacts?: Record<string, string>;
   pending_contacts?: string[];
   account: string;
@@ -92,7 +117,8 @@ export type Message = {
   sender: string;
   subject: string;
   recipients: string;
-  body: string;
+  body?: string;
+  project_ids?: string[];
   thread: string;
   received: number;
   files: string[];
@@ -116,6 +142,7 @@ export type Message = {
   };
 };
 document.documentElement.dataset.theme = localStorage.theme || "system";
+initAppearance();
 const passwordPages: Record<string, string> = {
   "imap.mail.ru": "https://account.mail.ru/user/2-step-auth/passwords/",
   "imap.gmail.com": "https://myaccount.google.com/apppasswords",
@@ -171,15 +198,27 @@ function Connect({
   section?: string;
 }) {
   const { run, busy } = useAction();
-  const add = (b: unknown) =>
+  const add = (b: Record<string, unknown>) =>
     run(async () => {
-      const id = await api("accounts", b);
-      await client.invalidateQueries({ queryKey: ["me"] });
-      choose(id);
+      setIssue("");
+      try {
+        const id = await api("accounts", b);
+        await client.invalidateQueries({ queryKey: ["me"] });
+        choose(id);
+      } catch (error) {
+        if (!b.exchange) throw error;
+        setIssue(
+          error instanceof Error
+            ? error.message
+            : "Не удалось подключиться к Exchange.",
+        );
+      }
     });
   const demo = me.accounts.find((a) => !a.host);
   const [login, setLogin] = useState("");
   const [manual, setManual] = useState("");
+  const [customHost, setCustomHost] = useState("");
+  const [useEws, setEws] = useState(false);
   const [days, setDays] = useState("7");
   const [viaOAuth, setOAuth] = useState<boolean>();
   const [issue, setIssue] = useState("");
@@ -191,14 +230,30 @@ function Connect({
   const suggested = Object.keys(me.providers).find(
     (host) => domain && me.providers[host].includes(domain),
   );
-  const host = suggested || manual;
-  const allowed = me.hosts.includes(host);
+  const exchange = !suggested && manual === "@exchange";
+  const ews = exchange && useEws;
+  const name = customHost.trim().toLowerCase();
+  const host = exchange
+    ? ews
+      ? name.replace(/^https:\/\/([^/]+)\/ews\/exchange\.asmx\/?$/, "$1")
+      : name
+    : suggested || manual;
+  const validHost =
+    host.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
+  const allowed = exchange
+    ? validHost &&
+      !Object.hasOwn(me.providers, host) &&
+      (ews ? me.ews_enabled : me.custom_imap || me.hosts.includes(host))
+    : me.hosts.includes(host);
   const service = Object.keys(me.oauth).find(
     (name) => me.oauth[name].host === host,
   );
   const config = service ? me.oauth[service] : undefined;
   const external =
-    service && (service === "microsoft" || (viaOAuth ?? config?.configured));
+    !exchange &&
+    service &&
+    (service === "microsoft" || (viaOAuth ?? config?.configured));
   const label = service === "google" ? "Google" : "Microsoft";
   return (
     <section className="center">
@@ -248,12 +303,20 @@ function Connect({
             );
             return;
           }
-          if (allowed) add({ ...f, host, days: Number(f.days) });
+          if (allowed)
+            add({
+              ...f,
+              host,
+              exchange,
+              ...(ews ? { protocol: "ews" } : {}),
+              days: Number(f.days),
+            });
         }}
       >
         <h2>Подключите почту</h2>
         <small>
-          OpenMail не отмечает письма прочитанными и не отправляет ответы.
+          OpenMail не отмечает письма прочитанными. Отправка через SMTP требует
+          подтверждения.
         </small>
         <input
           name="login"
@@ -261,10 +324,11 @@ function Connect({
           placeholder="Адрес почты или логин"
           aria-label="Адрес почты или логин"
           autoComplete="username"
+          disabled={busy || authorizing}
           value={login}
           onChange={(e) => {
             setLogin(e.target.value);
-            setManual("");
+            if (suggested) setManual("");
             setOAuth(undefined);
             setIssue("");
           }}
@@ -272,23 +336,97 @@ function Connect({
         {suggested ? (
           <small>IMAP · {suggested} · TLS 993</small>
         ) : (
-          me.hosts.length > 0 &&
-          (login.trim() ? (
+          (me.hosts.length > 0 || me.custom_imap || me.ews_enabled) && (
             <CategoryPicker
               label="Сервер IMAP"
-              options={me.hosts}
-              display={(host) => host || "Выберите сервер IMAP"}
+              options={[...me.hosts, "@exchange"]}
+              display={(host) =>
+                host === "@exchange"
+                  ? "Exchange — свой сервер"
+                  : host || "Выберите сервер IMAP"
+              }
               disabled={busy || authorizing}
               value={manual}
               onChange={(host) => {
                 setManual(host);
+                setEws(!me.hosts.length && !me.custom_imap && !!me.ews_enabled);
                 setOAuth(undefined);
                 setIssue("");
               }}
             />
-          ) : (
-            <small>Введите полный адрес, чтобы подобрать сервер.</small>
-          ))
+          )
+        )}
+        {exchange && (
+          <>
+            {me.ews_enabled && (
+              <div
+                className="mail-methods"
+                role="group"
+                aria-label="Протокол Exchange"
+              >
+                {[false, true].map((value) => (
+                  <button
+                    type="button"
+                    key={String(value)}
+                    aria-pressed={value === ews}
+                    disabled={busy || authorizing}
+                    onClick={() => {
+                      setEws(value);
+                      setIssue("");
+                    }}
+                  >
+                    {value ? "EWS · HTTPS" : "IMAP · TLS"}
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="exchange-host">
+              Сервер Exchange
+              <input
+                autoFocus
+                required
+                autoCapitalize="none"
+                spellCheck={false}
+                autoComplete="off"
+                disabled={busy || authorizing}
+                placeholder={
+                  ews
+                    ? "https://mail.example.org/EWS/Exchange.asmx"
+                    : "mail.company.ru"
+                }
+                maxLength={ews ? 290 : 253}
+                value={customHost}
+                onChange={(e) => {
+                  setCustomHost(e.target.value);
+                  setIssue("");
+                }}
+              />
+            </label>
+            {ews ? (
+              <small>
+                EWS · HTTPS 443 · Только чтение. Введите имя сервера или ссылку
+                на /EWS/Exchange.asmx. Нужен вход Basic. NTLM и ActiveSync не
+                поддерживаются.
+              </small>
+            ) : (
+              <small>
+                IMAP · TLS 993 · Только чтение. Введите публичное имя сервера
+                без https:// и /owa. Для Exchange Online выберите
+                outlook.office365.com.
+              </small>
+            )}
+            {host && !allowed && (
+              <small role="alert">
+                {!validHost
+                  ? ews
+                    ? "Укажите имя или HTTPS-адрес /EWS/Exchange.asmx."
+                    : "Укажите имя вида mail.company.ru без порта и пути."
+                  : Object.hasOwn(me.providers, host)
+                    ? "Выберите этот сервер из списка."
+                    : "Администратор должен добавить сервер в IMAP_HOSTS."}
+              </small>
+            )}
+          </>
         )}
         {allowed ? (
           <>
@@ -377,30 +515,43 @@ function Connect({
               </div>
             ) : (
               <>
-                <small>
-                  Включите IMAP в настройках почты и используйте отдельный
-                  пароль приложения.
-                  {passwordPages[host] && (
-                    <>
-                      {" "}
-                      <a
-                        href={passwordPages[host]}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Создать пароль приложения
-                      </a>
-                    </>
-                  )}
-                </small>
+                {exchange ? (
+                  <small>
+                    Используйте логин для {ews ? "EWS" : "IMAP"} (например,
+                    CORP\login или адрес почты) и пароль, выданный для этого
+                    сервера. Подключение будет проверено до сохранения.
+                  </small>
+                ) : (
+                  <small>
+                    Включите IMAP в настройках почты и используйте отдельный
+                    пароль приложения.
+                    {passwordPages[host] && (
+                      <>
+                        {" "}
+                        <a
+                          href={passwordPages[host]}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Создать пароль приложения
+                        </a>
+                      </>
+                    )}
+                  </small>
+                )}
                 <input
-                  key={host}
+                  key={exchange ? `${ews}:${host}:${login}` : host}
                   type="password"
                   name="password"
                   autoComplete="new-password"
-                  aria-label="Пароль приложения"
+                  aria-label={
+                    exchange ? "Пароль Exchange" : "Пароль приложения"
+                  }
+                  disabled={busy || authorizing}
                   required
-                  placeholder="Пароль приложения"
+                  placeholder={
+                    exchange ? "Пароль Exchange" : "Пароль приложения"
+                  }
                 />
               </>
             )}
@@ -424,12 +575,15 @@ function Connect({
                 <Pixels />
               ) : external ? (
                 `Войти через ${label}`
+              ) : exchange ? (
+                "Проверить и подключить"
               ) : (
                 "Подключить"
               )}
             </button>
           </>
-        ) : suggested || !me.hosts.length ? (
+        ) : suggested ||
+          (!me.hosts.length && !me.custom_imap && !me.ews_enabled) ? (
           <p>
             Сервер {suggested} не разрешён. Добавьте его в список{" "}
             <code>IMAP_HOSTS</code> и перезапустите OpenMail.
@@ -442,10 +596,12 @@ function Connect({
 type DocumentText = { part: number; text: string; sha256: string };
 function Attachments({
   m,
+  parser,
   target,
   onForget,
 }: {
   m: Message;
+  parser: boolean;
   target?: number;
   onForget: () => void;
 }) {
@@ -474,6 +630,8 @@ function Attachments({
       {m.files.map((name, i) => {
         const item = data.find((d) => d.part === i);
         const image = /\.(png|jpe?g)$/i.test(name);
+        const simple = image || /\.(txt|csv)$/i.test(name);
+        const document = /\.(docx|xlsx|pdf)$/i.test(name);
         const Icon = image
           ? FileImage
           : /\.(xlsx|csv)$/i.test(name)
@@ -488,11 +646,14 @@ function Attachments({
             <div className="row">
               <Icon aria-hidden="true" />
               <strong>{name}</strong>
+              {(simple || (parser && document)) && (
+                <Preview name={name} path={`${path}/${i}/preview`} />
+              )}
               {item ? (
                 <button onClick={() => show(expanded === i ? undefined : i)}>
                   {expanded === i ? "Свернуть" : "Открыть текст"}
                 </button>
-              ) : image || /\.(txt|csv|docx|xlsx|pdf)$/i.test(name) ? (
+              ) : parser && (simple || document) ? (
                 <button
                   disabled={busy || isPending || isError}
                   onClick={() =>
@@ -510,9 +671,11 @@ function Attachments({
                         ? "Распознать текст"
                         : "Прочитать локально"}
                 </button>
-              ) : (
+              ) : document ? (
+                <small>Текст доступен в серверной версии</small>
+              ) : !simple ? (
                 <small>Только имя файла</small>
-              )}
+              ) : null}
             </div>
             {item && expanded === i && (
               <>
@@ -546,11 +709,13 @@ function Attachments({
         );
       })}
       <small>
-        Текст сохраняется на вашем сервере для поиска. Модели он не передаётся.
+        Предпросмотр не сохраняется. Распознанный или извлечённый текст
+        сохраняется для поиска и не передаётся модели.
       </small>
     </section>
   );
 }
+const pageSize = 100;
 const folders: Record<string, string> = {
   Отправленные: "SENT",
   Архив: "ARCHIVE",
@@ -607,9 +772,16 @@ function useDrafts(email: string) {
       if (pending.current.get(id) !== d) return;
       d.base = text;
       const queryKey = ["mail", email, d.account];
+      if (!client.getQueryData(queryKey) && client.isFetching({ queryKey }))
+        await client.fetchQuery({
+          queryKey,
+          structuralSharing: false,
+          queryFn: ({ signal }) => listMail(email, d.account, signal),
+        });
       await client.cancelQueries({ queryKey });
-      client.setQueryData<Message[]>(queryKey, (rows) =>
-        rows?.map((row) => (row.id === id ? { ...row, draft: text } : row)),
+      client.setQueryData<Message[]>(
+        queryKey,
+        (rows) => rows && withDraft(rows, id, text),
       );
       if (d.text === text) {
         window.clearTimeout(d.timer);
@@ -646,6 +818,7 @@ function useDrafts(email: string) {
 }
 
 function Reader({
+  compose,
   m,
   drafts,
   me,
@@ -656,6 +829,7 @@ function Reader({
 }: {
   m: Message;
   drafts: ReturnType<typeof useDrafts>;
+  compose: (mode: Source["mode"]) => void;
   me: Me;
   thread: Message[];
   open: (id: string) => void;
@@ -665,6 +839,17 @@ function Reader({
   const { run, busy } = useAction();
   const edit = (b: unknown) => run(() => api("message/" + m.id, b));
   const pending = drafts.get(m.id);
+  const detail = useQuery<{ body: string }>({
+    queryKey: ["message-body", me.email, m.account, m.id],
+    queryFn: ({ signal }) => api("message/" + m.id, undefined, signal),
+    enabled: m.body === undefined,
+    refetchInterval: false,
+    gcTime: 0,
+    staleTime: Infinity,
+  });
+  const body = m.body ?? detail.data?.body;
+  const pixel = usePixel(m.account);
+  const tone = preferred(pixel.data, contactKey(m.contacts));
   const draft = pending?.text ?? m.draft ?? "";
   const set = (text: string) => drafts.update(m, text);
   const { analysis: x } = m;
@@ -691,7 +876,9 @@ function Reader({
                       })
                     : "Без даты"}
                 </small>
-                <span>{t.body.slice(0, 100) || t.subject}</span>
+                <span>
+                  {(t.body ?? t.analysis.summary)?.slice(0, 100) || t.subject}
+                </span>
               </button>
             ))}
           </details>
@@ -708,7 +895,29 @@ function Reader({
               : "Дата не указана"}
           </small>
         </div>
-        <div className="body">{m.body}</div>
+        <div className="reply-actions">
+          <button onClick={() => compose("reply")}>
+            <Reply />
+            Ответить
+          </button>
+          <button onClick={() => compose("all")}>
+            <ReplyAll />
+            Ответить всем
+          </button>
+          <button onClick={() => compose("forward")}>
+            <Forward />
+            Переслать
+          </button>
+        </div>
+        {body !== undefined ? (
+          <div className="body">{body}</div>
+        ) : detail.isError ? (
+          <button onClick={() => detail.refetch()}>
+            Загрузить текст заново
+          </button>
+        ) : (
+          <p role="status">Открываю письмо…</p>
+        )}
         {!!x.promises?.length && (
           <section className="promise-review">
             <strong>Возможные обещания · проверьте</strong>
@@ -720,10 +929,19 @@ function Reader({
             ))}
           </section>
         )}
-        <Remember message={m.id} source={m.body} />
-        <AddEvent message={m.id} subject={m.subject} body={m.body} />
+        {body !== undefined && (
+          <>
+            <Remember message={m.id} source={body} />
+            <AddEvent message={m.id} subject={m.subject} body={body} />
+          </>
+        )}
         {!!m.files.length && (
-          <Attachments m={m} target={target} onForget={onForget} />
+          <Attachments
+            m={m}
+            parser={!!me.document_parser}
+            target={target}
+            onForget={onForget}
+          />
         )}
       </div>
       <aside className="insights">
@@ -819,7 +1037,7 @@ function Reader({
               if (
                 me.ai.local ||
                 confirm(
-                  `Передать тему, текст этого письма и инструкцию на ${me.ai.base} (${me.ai.model}) для анализа и нового черновика?`,
+                  `Передать тему, текст этого письма, стиль «${f.style}» и инструкцию на ${me.ai.base} (${me.ai.model}) для анализа и нового черновика?`,
                 )
               )
                 run(async () =>
@@ -835,7 +1053,12 @@ function Reader({
                 );
             }}
           >
-            <select name="style">
+            <select
+              name="style"
+              aria-label="Стиль черновика AI"
+              key={tone}
+              defaultValue={tone === "Деловой" ? "Деловой стиль" : tone}
+            >
               {[
                 "Кратко",
                 "Деловой стиль",
@@ -942,16 +1165,29 @@ function Workspace({
   briefingRequest: number;
   drafts: ReturnType<typeof useDrafts>;
 }) {
+  const [preview, setPreview] = useState<Message[]>([]);
   const {
-    data: list = [],
+    data: complete,
     isError,
     isLoading,
+    isFetching,
+    refetch,
   } = useQuery<Message[]>({
     queryKey: ["mail", me.email, a.id],
-    queryFn: () => api("mail/" + a.id),
+    structuralSharing: false,
+    queryFn: ({ signal }) =>
+      listMail(me.email, a.id, signal, (rows) => {
+        if (!signal.aborted && !client.getQueryData(["mail", me.email, a.id]))
+          setPreview(rows);
+      }),
     refetchInterval: syncing(a) ? 5000 : 60000,
   });
+  const list = complete ?? preview;
+  useEffect(() => {
+    if (complete && preview.length) setPreview([]);
+  }, [complete, preview]);
   const lastSync = useRef(a.last_sync);
+  const offline = useOffline() && me.desktop;
   useEffect(() => {
     if (lastSync.current !== a.last_sync) {
       lastSync.current = a.last_sync;
@@ -969,11 +1205,18 @@ function Workspace({
     [id, selectMessage] = useState("");
   const [target, focusPart] = useState<number>();
   const [writing, write] = useState(initialPage === "compose" ? "new" : "");
+  const [response, respond] = useState<{
+    source: Source;
+    box: Account;
+    mail: Message[];
+  }>();
   const letters = useLetters(a.id);
   const standalone =
-    tab === "Черновики"
-      ? (letters.data ?? []).filter((row) =>
-          row.subject.toLowerCase().includes(q.toLowerCase()),
+    tab === "Черновики" || tab === "Исходящие"
+      ? (letters.data ?? []).filter(
+          (row) =>
+            Boolean(row.delivery) === (tab === "Исходящие") &&
+            row.subject.toLowerCase().includes(q.toLowerCase()),
         )
       : [];
   const [tool, setTool] = useState(
@@ -989,7 +1232,9 @@ function Workspace({
           .filter((box) => box.id !== a.id)
           .map((box) => ({
             queryKey: ["mail", me.email, box.id],
-            queryFn: (): Promise<Message[]> => api("mail/" + box.id),
+            structuralSharing: false,
+            queryFn: ({ signal }: { signal: AbortSignal }) =>
+              listMail(me.email, box.id, signal),
             refetchInterval: syncing(box) ? 5000 : 60000,
           }))
       : [],
@@ -1000,6 +1245,11 @@ function Workspace({
       )
     : list;
   const folder = folders[tab];
+  const selection = useSelection();
+  const title = a.local_folders?.[tab] ?? (tab === "Все" ? "Входящие" : tab);
+  useEffect(() => {
+    if (tab.startsWith("local:") && !a.local_folders?.[tab]) filter("Все");
+  }, [tab, a.local_folders]);
   const folderStatus = a.folders?.[folder];
   const enabled = !!folderStatus && folderStatus !== "off";
   const [insights, toggle] = useState(true);
@@ -1014,23 +1264,26 @@ function Workspace({
     read(false);
     setChat(false);
   }, [briefingRequest]);
-  const searchField = useRef<HTMLInputElement>(null);
+  const [quick, setQuick] = useState(false);
   useEffect(() => {
     function find(event: KeyboardEvent) {
       if (
         (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "k" &&
-        !document.querySelector("dialog[open]")
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        (event.code === "KeyK" || event.key.toLowerCase() === "k") &&
+        !document.querySelector("dialog:modal")
       ) {
         event.preventDefault();
-        searchField.current?.focus();
-        searchField.current?.select();
+        setQuick(true);
       }
     }
     window.addEventListener("keydown", find);
     return () => window.removeEventListener("keydown", find);
   }, []);
   function navigate(name: string) {
+    selection.set(null);
     if (name === "compose") {
       write("new");
       return;
@@ -1047,6 +1300,7 @@ function Workspace({
   const [revision, reset] = useState(0);
   const reader = useRef<HTMLDivElement>(null);
   function open(id: string, part?: number) {
+    selection.set(null);
     if (part === undefined)
       requestAnimationFrame(() => reader.current?.scrollTo(0, 0));
     setTool("");
@@ -1055,32 +1309,47 @@ function Workspace({
     focusPart(part);
   }
   const { run, busy } = useAction();
-  const filters: Record<string, (m: Message) => unknown> = {
-    Все: (m) => m.folder === "INBOX",
-    "Общая лента": (m) => m.folder === "INBOX",
-    Новые: (m) => m.folder === "INBOX" && m.unread,
-    Важные: (m) => m.folder === "INBOX" && m.analysis.important,
-    "Ждут ответа": (m) => m.folder === "INBOX" && m.analysis.reply,
-    "Жду ответа": (m) => m.analysis.waiting,
-    Обещания: (m) => m.analysis.promises?.length,
-    Поручения: (m) => ["предложено", "принято"].includes(m.task),
-    Черновики: (m) => m.draft,
-    Вложения: (m) => !["TRASH", "JUNK"].includes(m.folder) && m.files.length,
-    ...Object.fromEntries(
-      Object.entries(folders).map(([label, role]) => [
-        label,
-        (m: Message) => m.folder === role,
-      ]),
-    ),
-  };
-  const counts = Object.fromEntries(
-    Object.entries(filters).map(([name, test]) => [
-      name,
-      list.filter(test).length,
-    ]),
+  const filters = useMemo<Record<string, (m: Message) => unknown>>(
+    () => ({
+      Все: (m) => m.folder === "INBOX",
+      "Общая лента": (m) => m.folder === "INBOX",
+      Новые: (m) => m.folder === "INBOX" && m.unread,
+      Важные: (m) => m.folder === "INBOX" && m.analysis.important,
+      "Ждут ответа": (m) => m.folder === "INBOX" && m.analysis.reply,
+      "Жду ответа": (m) => m.analysis.waiting,
+      Обещания: (m) => m.analysis.promises?.length,
+      Поручения: (m) => ["предложено", "принято"].includes(m.task),
+      Черновики: (m) => m.draft,
+      Исходящие: () => false,
+      Вложения: (m) => !["TRASH", "JUNK"].includes(m.folder) && m.files.length,
+      ...Object.fromEntries(
+        Object.entries(folders).map(([label, role]) => [
+          label,
+          (m: Message) =>
+            m.folder === role && !m.local_folder?.startsWith("local:"),
+        ]),
+      ),
+      ...Object.fromEntries(
+        Object.keys(a.local_folders ?? {}).map((key) => [
+          key,
+          (m: Message) => m.local_folder === key,
+        ]),
+      ),
+    }),
+    [a.local_folders],
   );
-  delete counts["Общая лента"];
-  counts["Черновики"] += letters.data?.length ?? 0;
+  const counts = useMemo(() => {
+    const counts = Object.fromEntries(
+      Object.entries(filters).map(([name, test]) => [
+        name,
+        list.filter(test).length,
+      ]),
+    );
+    delete counts["Общая лента"];
+    for (const row of letters.data ?? [])
+      counts[row.delivery ? "Исходящие" : "Черновики"]++;
+    return counts;
+  }, [filters, list, letters.data]);
   useEffect(() => {
     if (!navigator.userAgent.includes("OpenMailMac/")) return;
     // The native panel reads a snapshot on demand, never a session token or message body.
@@ -1130,26 +1399,38 @@ function Workspace({
       delete bridge.openMailPanel;
     };
   });
-  const grouped = new Map<string, Message[]>();
-  for (const item of mail) {
-    const key = threadKey(item);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key)!.push(item);
-  }
-  const filtered = mail.filter(
-    (m) =>
-      filters[tab](m) &&
-      [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
-        .join(" ")
-        .toLowerCase()
-        .includes(q.toLowerCase()),
+  const grouped = useMemo(() => {
+    const grouped = new Map<string, Message[]>();
+    for (const item of mail) {
+      const key = threadKey(item);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key)!.push(item);
+    }
+    return grouped;
+  }, [mail]);
+  const hits = useBodyHits(
+    unified ? me.accounts.map((box) => box.id) : [a.id],
+    q,
   );
-  const heads = new Map<string, Message>();
-  for (const m of filtered) {
-    const key = threadKey(m);
-    if (!heads.has(key)) heads.set(key, m);
-  }
-  const matches = Array.from(heads.values());
+  const { filtered, heads, matches } = useMemo(() => {
+    const needle = q.toLowerCase();
+    const filtered = mail.filter(
+      (m) =>
+        filters[tab]?.(m) &&
+        (!needle ||
+          hits.ids?.has(m.id) ||
+          [m.sender, m.recipients, m.subject, m.body, ...m.files, categoryOf(m)]
+            .join(" ")
+            .toLowerCase()
+            .includes(needle)),
+    );
+    const heads = new Map<string, Message>();
+    for (const m of filtered) {
+      const key = threadKey(m);
+      if (!heads.has(key)) heads.set(key, m);
+    }
+    return { filtered, heads, matches: Array.from(heads.values()) };
+  }, [mail, tab, filters, q, hits.ids]);
   const loading =
     ((isLoading || extra.some((result) => result.isLoading)) && !mail.length) ||
     (!isError && !mail.length && syncing(a));
@@ -1167,6 +1448,30 @@ function Workspace({
       : matches[0];
   const head = selected && heads.get(threadKey(selected));
   const index = head ? matches.indexOf(head) : -1;
+  const rows = selection.picked ? filtered : matches;
+  const totalRows = standalone.length + rows.length;
+  const [cursor, setCursor] = useState(0);
+  const pageCount = Math.ceil(totalRows / pageSize);
+  const pageIndex = Math.max(0, Math.min(cursor, pageCount - 1));
+  const start = pageIndex * pageSize;
+  useEffect(() => {
+    setCursor(0);
+  }, [tab, q, !!selection.picked]);
+  useEffect(() => {
+    if (id && index >= 0 && !selection.picked)
+      setCursor(Math.floor((standalone.length + index) / pageSize));
+  }, [id, index, standalone.length, !!selection.picked]);
+  function turnPage(next: number) {
+    setCursor(next);
+    if (!selection.picked) {
+      const first = next * pageSize - standalone.length;
+      selectMessage(
+        first <= -pageSize ? "" : (matches[Math.max(0, first)]?.id ?? ""),
+      );
+      focusPart(undefined);
+      reader.current?.scrollTo(0, 0);
+    }
+  }
   const context =
     unified && selected
       ? me.accounts.find((box) => box.id === selected.account) || a
@@ -1186,7 +1491,12 @@ function Workspace({
   function showSource(id: string, part?: number) {
     query("");
     const source = mail.find((m) => m.id === id);
-    if (!unified) filter(folderLabel(source?.folder || "INBOX"));
+    if (!unified)
+      filter(
+        source?.local_folder?.startsWith("local:")
+          ? source.local_folder
+          : folderLabel(source?.folder || "INBOX"),
+      );
     open(id, part);
     requestAnimationFrame(() =>
       document
@@ -1198,26 +1508,40 @@ function Workspace({
     <>
       <header className="topbar">
         <Brand />
-        <label className="finder">
-          <Search />
+        <div className="finder">
+          <button
+            type="button"
+            className="quick-trigger"
+            aria-label="Быстрый поиск"
+            title="Быстрый поиск по ящику"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Meta+k Control+k"
+            onClick={() => setQuick(true)}
+          >
+            <Search />
+          </button>
           <input
-            ref={searchField}
             type="search"
             aria-label="Поиск по почте"
-            aria-keyshortcuts="Meta+k Control+k"
             placeholder="Поиск по почте"
+            maxLength={500}
             value={q}
             onFocus={() => {
               setTool("");
               read(false);
             }}
             onChange={(e) => {
+              selection.set(null);
               query(e.target.value);
               open("");
             }}
           />
-          {!q && <kbd>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>}
-        </label>
+          {!q && (
+            <kbd aria-hidden="true" onClick={() => setQuick(true)}>
+              {/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
+            </kbd>
+          )}
+        </div>
         <button
           className="chat-launch"
           aria-label="Ассистент"
@@ -1234,14 +1558,45 @@ function Workspace({
         </button>
         {controls}
       </header>
+      {quick && (
+        <QuickSearch
+          account={a.id}
+          mail={list}
+          mailbox={a.login || "Демоящик"}
+          loading={isLoading}
+          failed={isError}
+          close={() => setQuick(false)}
+          open={(id, part) => {
+            setChat(false);
+            showSource(id, part);
+          }}
+          navigate={(name, address) => {
+            setChat(false);
+            if (name === "settings" || name === "connect")
+              return choose(name === "settings" ? name : "");
+            if (name === "Контакты") selectPeople(address ? [address] : []);
+            navigate(name);
+          }}
+        />
+      )}
       <main className="desk">
-        {writing && (
+        {(writing || response) && (
           <Composer
-            account={a.id}
-            login={a.login || "Демоящик"}
-            id={writing}
-            mail={list}
-            close={() => write("")}
+            offline={offline}
+            smtp={(response?.box ?? a).smtp}
+            source={response?.source}
+            account={response?.box.id ?? a.id}
+            login={
+              (response?.box ?? a).smtp_sender ||
+              (response?.box ?? a).login ||
+              "Демоящик"
+            }
+            id={writing || "new"}
+            mail={response?.mail ?? list}
+            close={() => {
+              write("");
+              respond(undefined);
+            }}
           />
         )}
         <Sidebar
@@ -1265,7 +1620,7 @@ function Workspace({
         >
           <section className="inbox">
             <div className="bar">
-              <h2>{tab === "Все" ? "Входящие" : tab}</h2>
+              <h2>{title}</h2>
               {!loading && <b>{filtered.length + standalone.length}</b>}
               <div className="filter">
                 <CategoryPicker
@@ -1273,7 +1628,7 @@ function Workspace({
                   value={tab}
                   options={Object.keys(filters)}
                   display={(key) =>
-                    sectionLabel(key) +
+                    (a.local_folders?.[key] ?? sectionLabel(key)) +
                     (counts[key] === undefined ? "" : ` · ${counts[key]}`)
                   }
                   onChange={navigate}
@@ -1281,40 +1636,56 @@ function Workspace({
                 />
               </div>
             </div>
-            {folder && (a.host || !enabled) && (
-              <div className="folder-status">
-                <small>
-                  {!enabled
-                    ? a.host
-                      ? folderStatus === "off"
-                        ? "Синхронизация выключена. Сохранённые письма остаются здесь."
-                        : `Загрузить письма за ${a.days} дн. и обновлять папку?`
-                      : "Добавьте пример письма в эту папку."
-                    : folderStatus === "missing"
-                      ? "Сервер не обозначил эту папку. Сохранённые письма не обновлены."
-                      : folderStatus === "error"
-                        ? "Не удалось обновить папку."
-                        : folderStatus === "pending"
-                          ? syncing(a)
-                            ? "Папка в очереди"
-                            : "Обновление приостановлено"
-                          : "Синхронизация включена"}
-                </small>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(() =>
-                      api("folders/" + a.id, { folder, enabled: !enabled }),
-                    )
-                  }
-                >
-                  {enabled
-                    ? "Отключить"
-                    : a.host
-                      ? "Включить"
-                      : "Показать пример"}
-                </button>
-              </div>
+            <Actions
+              box={a}
+              rows={filtered}
+              selection={selection}
+              tab={tab}
+              navigate={navigate}
+              unified={unified}
+            />
+            {folder === "ARCHIVE" && a.protocol === "ews" ? (
+              <p>
+                Показан локальный архив. Синхронизация архива EWS пока
+                недоступна.
+              </p>
+            ) : (
+              folder &&
+              (a.host || !enabled) && (
+                <div className="folder-status">
+                  <small>
+                    {!enabled
+                      ? a.host
+                        ? folderStatus === "off"
+                          ? "Синхронизация выключена. Сохранённые письма остаются здесь."
+                          : `Загрузить письма за ${a.days} дн. и обновлять папку?`
+                        : "Добавьте пример письма в эту папку."
+                      : folderStatus === "missing"
+                        ? "Сервер не обозначил эту папку. Сохранённые письма не обновлены."
+                        : folderStatus === "error"
+                          ? "Не удалось обновить папку."
+                          : folderStatus === "pending"
+                            ? syncing(a)
+                              ? "Папка в очереди"
+                              : "Обновление приостановлено"
+                            : "Синхронизация включена"}
+                  </small>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(() =>
+                        api("folders/" + a.id, { folder, enabled: !enabled }),
+                      )
+                    }
+                  >
+                    {enabled
+                      ? "Отключить"
+                      : a.host
+                        ? "Включить"
+                        : "Показать пример"}
+                  </button>
+                </div>
+              )
             )}
             {unified && (
               <small className="feed-status">
@@ -1325,11 +1696,32 @@ function Workspace({
                     : `Входящие · ящиков: ${me.accounts.length}`}
               </small>
             )}
-            <div className="letters" key={tab + ":" + loading}>
-              {tab === "Черновики" && letters.isError && (
-                <p role="alert">Не удалось загрузить новые письма.</p>
-              )}
-              {standalone.map((row) => (
+            {!complete && preview.length > 0 && isFetching && (
+              <small className="feed-status" role="status">
+                Загружаю остальные письма…
+              </small>
+            )}
+            {isError && mail.length > 0 && (
+              <button onClick={() => refetch()}>
+                Обновить неполный список
+              </button>
+            )}
+            {hits.pending && (
+              <small className="feed-status" role="status">
+                Ищу в тексте писем…
+              </small>
+            )}
+            {hits.failed && (
+              <small className="feed-status" role="alert">
+                Поиск по тексту недоступен
+              </small>
+            )}
+            <div className="letters" key={`${tab}:${loading}:${pageIndex}`}>
+              {(tab === "Черновики" || tab === "Исходящие") &&
+                letters.isError && (
+                  <p role="alert">Не удалось загрузить новые письма.</p>
+                )}
+              {standalone.slice(start, start + pageSize).map((row) => (
                 <button
                   key={row.id}
                   className="letter"
@@ -1337,8 +1729,13 @@ function Workspace({
                 >
                   <strong>{row.subject || "Без темы"}</strong>
                   <small>
-                    Новое письмо ·{" "}
-                    {new Date(row.updated * 1000).toLocaleString("ru")}
+                    {row.delivery
+                      ? deliveryLabels[row.delivery]
+                      : "Новое письмо"}{" "}
+                    ·{" "}
+                    {new Date(
+                      (row.scheduled_at ?? row.updated) * 1000,
+                    ).toLocaleString("ru")}
                   </small>
                 </button>
               ))}
@@ -1350,83 +1747,115 @@ function Workspace({
                   <Skeleton />
                 </>
               ) : matches.length ? (
-                matches.map((m) => (
-                  <button
-                    key={m.id}
-                    className={
-                      "letter " + (m === head && !tool ? "active" : "")
-                    }
-                    onClick={() => open(m.id)}
-                  >
-                    {m === head && !tool && (
-                      <motion.i
-                        className="selected-letter"
-                        layoutId="current-letter"
-                        transition={{
-                          type: "spring",
-                          stiffness: 385,
-                          damping: 36,
-                        }}
-                      />
-                    )}
-                    <Avatar
-                      sender={m.folder === "SENT" ? m.recipients : m.sender}
-                    />
-                    <div>
-                      {unified && (
-                        <small className="feed-address">
-                          {
-                            me.accounts.find((box) => box.id === m.account)
-                              ?.login
-                          }
-                        </small>
+                rows
+                  .slice(
+                    Math.max(0, start - standalone.length),
+                    Math.max(0, start + pageSize - standalone.length),
+                  )
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      className={
+                        "letter " +
+                        (m === head && !tool && !selection.picked
+                          ? "active"
+                          : "")
+                      }
+                      aria-pressed={selection.picked?.some(
+                        (row) => row.id === m.id,
                       )}
-                      <div className="sender">
-                        <b>
-                          {m.folder === "SENT"
-                            ? `Кому: ${m.recipients}`
-                            : m.sender}
-                        </b>
-                        {grouped
-                          .get(threadKey(m))!
-                          .some((t) => t.folder === m.folder && t.unread) ? (
-                          <i aria-label="Новое" />
-                        ) : null}
-                        <small>
-                          {m.received
-                            ? new Date(m.received * 1000).toLocaleTimeString(
-                                "ru",
-                                { hour: "2-digit", minute: "2-digit" },
-                              )
+                      onClick={() =>
+                        selection.picked ? selection.toggle(m) : open(m.id)
+                      }
+                    >
+                      {m === head && !tool && !selection.picked && (
+                        <motion.i
+                          className="selected-letter"
+                          layoutId="current-letter"
+                          transition={{
+                            type: "spring",
+                            stiffness: 385,
+                            damping: 36,
+                          }}
+                        />
+                      )}
+                      {selection.picked ? (
+                        <span className="pick" aria-hidden>
+                          {selection.picked.some((row) => row.id === m.id)
+                            ? "✓"
                             : ""}
-                        </small>
-                      </div>
-                      <strong>{m.subject || "Без темы"}</strong>
-                      <span>{m.analysis.summary || m.body}</span>
-                      <div className="tags">
-                        {m.rule_category && (
-                          <small title={`Правило №${m.rule_position}`}>
-                            {m.rule_category}
+                        </span>
+                      ) : (
+                        <Avatar
+                          sender={m.folder === "SENT" ? m.recipients : m.sender}
+                        />
+                      )}
+                      <div>
+                        {unified && (
+                          <small className="feed-address">
+                            {
+                              me.accounts.find((box) => box.id === m.account)
+                                ?.login
+                            }
                           </small>
                         )}
-                        {grouped.get(threadKey(m))!.length > 1 && (
-                          <small className="thread-count">
-                            Переписка · {grouped.get(threadKey(m))!.length}
+                        <div className="sender">
+                          <b>
+                            {m.folder === "SENT"
+                              ? `Кому: ${m.recipients}`
+                              : m.sender}
+                          </b>
+                          {(
+                            selection.picked
+                              ? !!m.unread
+                              : grouped
+                                  .get(threadKey(m))!
+                                  .some(
+                                    (t) =>
+                                      t.folder === m.folder &&
+                                      t.local_folder === m.local_folder &&
+                                      t.unread,
+                                  )
+                          ) ? (
+                            <i aria-label="Новое" />
+                          ) : null}
+                          <small>
+                            {m.received
+                              ? new Date(m.received * 1000).toLocaleTimeString(
+                                  "ru",
+                                  { hour: "2-digit", minute: "2-digit" },
+                                )
+                              : ""}
                           </small>
-                        )}
-                        {m.analysis.reply && <small>Ждёт ответа</small>}
-                        {m.analysis.waiting && <small>Жду ответа</small>}
-                        {!!m.analysis.promises?.length && (
-                          <small>Возможное обещание</small>
-                        )}
-                        {m.task === "принято" && <small>В работе</small>}
-                        {m.draft && <FilePenLine />}
-                        {!!m.files.length && <Paperclip />}
+                        </div>
+                        <strong>{m.subject || "Без темы"}</strong>
+                        <span className="mail-snippet">
+                          {m.analysis.summary || m.body}
+                        </span>
+                        <div className="tags">
+                          {m.rule_category && (
+                            <small title={`Правило №${m.rule_position}`}>
+                              {m.rule_category}
+                            </small>
+                          )}
+                          {grouped.get(threadKey(m))!.length > 1 && (
+                            <small className="thread-count">
+                              Переписка · {grouped.get(threadKey(m))!.length}
+                            </small>
+                          )}
+                          {m.analysis.reply && <small>Ждёт ответа</small>}
+                          {m.analysis.waiting && <small>Жду ответа</small>}
+                          {!!m.analysis.promises?.length && (
+                            <small>Возможное обещание</small>
+                          )}
+                          {m.task === "принято" && <small>В работе</small>}
+                          {m.draft && <FilePenLine />}
+                          {!!m.files.length && <Paperclip />}
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))
-              ) : standalone.length ? null : (
+                    </button>
+                  ))
+              ) : standalone.length || hits.pending ? null : (
                 <div className="empty">
                   <Inbox />
                   {folder && !q
@@ -1444,13 +1873,61 @@ function Workspace({
                 </div>
               )}
             </div>
+            {pageCount > 1 && (
+              <div
+                className="mail-pages"
+                role="group"
+                aria-label="Страницы списка"
+              >
+                <button
+                  aria-label="Предыдущая страница писем"
+                  disabled={!pageIndex}
+                  onClick={() => turnPage(pageIndex - 1)}
+                >
+                  <ChevronLeft />
+                </button>
+                <form
+                  key={`${tab}:${q}:${pageIndex}`}
+                  onSubmit={(e) => {
+                    const { page } = fields(e);
+                    turnPage(Number(page) - 1);
+                  }}
+                >
+                  <input
+                    aria-label="Страница писем"
+                    title="Введите номер и нажмите Enter"
+                    name="page"
+                    type="number"
+                    min={1}
+                    max={pageCount}
+                    required
+                    defaultValue={pageIndex + 1}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <small aria-live="polite">из {pageCount}</small>
+                </form>
+                <button
+                  aria-label="Следующая страница писем"
+                  disabled={pageIndex + 1 >= pageCount}
+                  onClick={() => turnPage(pageIndex + 1)}
+                >
+                  <ChevronRight />
+                </button>
+              </div>
+            )}
             {a.host && !unified && (
               <div className="sync">
                 <small role="status">
-                  {loading || syncing(a) ? progress : a.state}
-                  {!collecting && a.last_sync
+                  {offline
+                    ? "Без сети"
+                    : loading || syncing(a)
+                      ? progress
+                      : a.state}
+                  {(!collecting || offline) && a.last_sync
                     ? " · " +
-                      new Date(a.last_sync * 1000).toLocaleTimeString("ru", {
+                      new Date(a.last_sync * 1000).toLocaleString("ru", {
+                        day: "numeric",
+                        month: "short",
                         hour: "2-digit",
                         minute: "2-digit",
                       })
@@ -1472,7 +1949,9 @@ function Workspace({
                   >
                     Войти заново
                   </button>
-                ) : a.state === "Обновите пароль IMAP" ? (
+                ) : ["Обновите пароль IMAP", "Обновите пароль EWS"].includes(
+                    a.state,
+                  ) ? (
                   <form
                     className="row"
                     onSubmit={(e) => {
@@ -1490,10 +1969,10 @@ function Workspace({
                   </form>
                 ) : (
                   <button
-                    disabled={collecting}
+                    disabled={collecting || offline}
                     onClick={() => run(() => api(`accounts/${a.id}/sync`, {}))}
                   >
-                    {collecting ? (
+                    {collecting && !offline ? (
                       <>
                         <Pixels /> В работе
                       </>
@@ -1522,7 +2001,7 @@ function Workspace({
               <Mail />
               <span>{context.login}</span>
               <ChevronRight />
-              {tool || (tab === "Все" ? "Входящие" : tab)}
+              {tool || title}
               {tool ? (
                 <button
                   className="push"
@@ -1772,6 +2251,13 @@ function Workspace({
                 <Collecting label={progress} />
               ) : selected ? (
                 <Reader
+                  compose={(mode) =>
+                    respond({
+                      source: { mode, message: selected.id },
+                      box: context,
+                      mail: contextList,
+                    })
+                  }
                   key={selected.id}
                   m={selected}
                   drafts={drafts}
@@ -1916,6 +2402,9 @@ function Cabinet({ me, updated }: { me: Me; updated: number }) {
   );
   return (
     <div className="shell">
+      {me.desktop && (
+        <NetworkStatus connected={me.accounts.some((box) => !!box.host)} />
+      )}
       {!a && (
         <header className="topbar">
           <Brand />
@@ -1980,6 +2469,81 @@ function Cabinet({ me, updated }: { me: Me; updated: number }) {
     </div>
   );
 }
+function NetworkStatus({ connected }: { connected: boolean }) {
+  const offline = useOffline();
+  const previous = useRef(offline);
+  const [wake, setWake] = useState(0);
+  const handled = useRef(0);
+  const lastCheck = useRef(0);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!connected || offline) return;
+    let timer: number;
+    function resume() {
+      window.clearTimeout(timer);
+      // Give the network adapter time to come back before requesting a sync.
+      timer = window.setTimeout(() => {
+        if (navigator.onLine && Date.now() - lastCheck.current >= 30000)
+          setWake((n) => n + 1);
+      }, 1500);
+    }
+    window.addEventListener("openmail-resume", resume);
+    return () => {
+      window.removeEventListener("openmail-resume", resume);
+      window.clearTimeout(timer);
+    };
+  }, [connected, offline]);
+  useEffect(() => {
+    const restored = previous.current && !offline;
+    previous.current = offline;
+    const resumed = handled.current !== wake;
+    handled.current = wake;
+    if ((!restored && !resumed) || !connected || offline) return;
+    lastCheck.current = Date.now();
+    const controller = new AbortController();
+    let timer: number;
+    setNotice(
+      restored
+        ? "Сеть появилась. Проверяю ящики…"
+        : "Проверяю ящики после сна…",
+    );
+    api("reconnect", {}, controller.signal)
+      .then(({ queued }) => {
+        if (controller.signal.aborted) return;
+        setNotice(
+          queued
+            ? "Почта в очереди на обновление."
+            : restored
+              ? "Сеть появилась."
+              : "",
+        );
+        void client.invalidateQueries({ queryKey: ["me"] });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setNotice(
+            "Не удалось ускорить проверку. Почта обновится по расписанию.",
+          );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted)
+          timer = window.setTimeout(() => setNotice(""), 6000);
+      });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      setNotice("");
+    };
+  }, [offline, connected, wake]);
+  if (!offline && !notice) return null;
+  return (
+    <div className="network-status" role="status">
+      {offline
+        ? "Без сети · Доступны загруженные письма, поиск и черновики."
+        : notice}
+    </div>
+  );
+}
 function App() {
   const me = useQuery<Me | null>({
     queryKey: ["me"],
@@ -2003,17 +2567,17 @@ function App() {
   if (me.isSuccess && !me.data) return <Auth />;
   return (
     <>
-      {me.isPending ? null : me.isError ? (
-        "Сервер недоступен"
-      ) : (
-        me.data && (
-          <Cabinet
-            key={me.data.email}
-            me={me.data}
-            updated={me.dataUpdatedAt}
-          />
-        )
-      )}
+      {me.isPending
+        ? null
+        : me.isError
+          ? "Сервер недоступен"
+          : me.data && (
+              <Cabinet
+                key={me.data.email}
+                me={me.data}
+                updated={me.dataUpdatedAt}
+              />
+            )}
     </>
   );
 }

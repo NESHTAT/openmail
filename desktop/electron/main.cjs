@@ -1,4 +1,11 @@
-const { app, BrowserWindow, Menu, dialog, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  shell,
+  powerMonitor,
+} = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const readline = require("node:readline");
@@ -51,6 +58,17 @@ async function openWindow() {
     },
   });
   const contents = window.webContents;
+  powerMonitor.on("resume", () => {
+    if (
+      closing ||
+      contents.isDestroyed() ||
+      !contents.getURL().startsWith(origin + "/")
+    )
+      return;
+    contents
+      .executeJavaScript("window.dispatchEvent(new Event('openmail-resume'))")
+      .catch(() => {});
+  });
   const allowed = (permission, url) =>
     permission === "notifications" && url?.startsWith(origin + "/");
   contents.session.setPermissionRequestHandler(
@@ -137,6 +155,12 @@ async function loadMail() {
       return false;
     })()`);
     if (!ok) return fail();
+    await contents.executeJavaScript(
+      `window.addEventListener("openmail-resume", () => { window.wakeReceived = true }, {once:true})`,
+    );
+    powerMonitor.emit("resume");
+    if (!(await contents.executeJavaScript("window.wakeReceived === true")))
+      return fail();
     return window.close();
   }
   clearTimeout(timeout);

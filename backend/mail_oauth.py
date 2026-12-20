@@ -254,6 +254,15 @@ def finish(b: Finish, request: Request, u=Depends(user)):
 
 
 def mailbox(row):
+    if getattr(row, "protocol", None) == "ews":
+        from .ews import Exchange
+
+        return Exchange(
+            row.host,
+            row.login,
+            cipher.decrypt(row.secret.encode()).decode(),
+            getattr(row, "ews_id", None),
+        )
     if not row.oauth:
         return Imap(row.host, row.login, cipher.decrypt(row.secret.encode()).decode())
     if row.host != SERVICES[row.oauth][0] or row.host not in hosts():

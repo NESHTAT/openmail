@@ -2,13 +2,60 @@ body:has(.shell, .boot) {
   width: 100%;
   padding: 0;
 }
+[data-accent="blue"] {
+  --accent-ink: light-dark(#376392, #a6cfff);
+  --accent-bg: light-dark(#edf2f9, #293342);
+  --unread-dot: #5685ce;
+}
+[data-accent="violet"] {
+  --accent-ink: light-dark(#6844a6, #cfb6ff);
+  --accent-bg: light-dark(#f1ebfc, #382d49);
+}
+[data-accent="green"] {
+  --accent-ink: light-dark(#136b55, #8edbc4);
+  --accent-bg: light-dark(#e4f5ef, #203d37);
+}
+[data-accent="rose"] {
+  --accent-ink: light-dark(#a3305b, #ffadc9);
+  --accent-bg: light-dark(#fbeaf1, #482c38);
+}
+[data-accent="amber"] {
+  --accent-ink: light-dark(#8a500d, #ffca83);
+  --accent-bg: light-dark(#fff2da, #44331f);
+}
+:root[data-reading="small"] {
+  --reading-size: 14px;
+}
+:root[data-reading="large"] {
+  --reading-size: 17px;
+}
+:root[data-reading="bigger"] {
+  --reading-size: 19px;
+}
+:root[data-reading="largest"] {
+  --reading-size: 22px;
+}
+:root[data-density="compact"] {
+  --list-padding: 8px;
+  --tag-space: 4px;
+}
+:root[data-density="relaxed"] {
+  --list-padding: 22px;
+  --tag-space: 12px;
+}
+:root[data-snippets="none"] .mail-snippet {
+  display: none;
+}
+:root[data-snippets="one"] .mail-snippet {
+  -webkit-line-clamp: 1;
+}
 .shell,
 .boot {
   --line: light-dark(#e8e9eb, #303135);
   --bg: light-dark(#f4f5f6, #161719);
   --panel: light-dark(#fff, #1e1f22);
-  --tint: light-dark(#edf2f9, #293342);
-  --blue: light-dark(#376392, #a6cfff);
+  --tint: var(--accent-bg);
+  --blue: var(--accent-ink);
   background: var(--bg);
   height: 100dvh;
   display: flex;
@@ -434,7 +481,7 @@ body:has(.shell, .boot) {
   grid-template-columns: 32px 1fr;
   gap: 11px;
   align-items: start;
-  padding: 15px 11px;
+  padding: var(--list-padding, 15px) 11px;
   border-radius: 10px;
   border: none;
   margin-bottom: 3px;
@@ -496,7 +543,7 @@ body:has(.shell, .boot) {
   border-radius: 50%;
   width: 6px;
   height: 6px;
-  background: #5685ce;
+  background: var(--unread-dot, var(--blue));
   flex: none;
 }
 .sender small {
@@ -517,7 +564,7 @@ body:has(.shell, .boot) {
   font-weight: 420;
 }
 .tags:not(:empty) {
-  margin-top: 9px;
+  margin-top: var(--tag-space, 9px);
 }
 .tags small {
   font-size: 11px;
@@ -592,7 +639,7 @@ body:has(.shell, .boot) {
   letter-spacing: 0;
 }
 .body {
-  font-size: 15px;
+  font-size: var(--reading-size, 15px);
   line-height: 1.78;
   margin: 30px 0 14px;
 }
@@ -1064,6 +1111,15 @@ body:has(.shell, .boot) {
   width: 100%;
   margin: 0;
 }
+.mail-connect .exchange-host {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.mail-connect .exchange-host input {
+  color: var(--ink);
+}
 .mail-connect .category-trigger {
   height: 44px;
   justify-content: space-between;
@@ -1299,7 +1355,7 @@ body:has(.shell, .boot) {
     padding: 0 12px;
   }
   .letters .letter {
-    padding: 14px 10px;
+    padding: var(--list-padding, 14px) 10px;
     gap: 14px;
   }
   .letters .active {
@@ -1357,4 +1413,38 @@ body:has(.shell, .boot) {
     animation: none !important;
     transition: none !important;
   }
+}
+.network-status {
+  flex: none;
+  padding: 6px 12px;
+  text-align: center;
+  background: var(--tint);
+  color: var(--blue);
+  font-size: 13px;
+}
+.mail-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding: 4px 10px;
+}
+.mail-pages small {
+  font-variant-numeric: tabular-nums;
+}
+.mail-pages form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mail-pages input {
+  width: 72px;
+  margin: 0;
+  padding: 5px;
+  text-align: center;
+}
+.mail-pages svg {
+  width: 17px;
+  height: 17px;
 }

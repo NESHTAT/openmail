@@ -3,10 +3,12 @@
 import re
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses
+from functools import lru_cache
 
 from sqlalchemy import case, select
 
-from .db import accounts, messages
+from .db import accounts, messages, visible_folder
+from .intelligence import AUTO, HISTORY
 from .memory import entries
 
 PROMISE = re.compile(
@@ -21,19 +23,9 @@ UNCERTAIN = re.compile(
     r"if|not|maybe|won['’]t)\b|[?«»“”\"]",
     re.I,
 )
-HISTORY = re.compile(
-    r"^(?:on .{1,500} wrote:|.{1,500} (?:на)?писал[аи]?:|[- ]*(?:original message|"
-    r"исходное сообщение|пересылаемое сообщение|forwarded message)|от кого:|от:|from:|--$)",
-    re.I,
-)
 REQUEST = re.compile(
     r"\?|\b(?:прошу|пришлите|уточните|подтвердите|сообщите|"
     r"проверьте|согласуйте|жду ответа|дайте знать|please|could you)\b",
-    re.I,
-)
-AUTO = re.compile(
-    r"^(?:re:\s*)?(?:автоответ|автоматический ответ|out of office|"
-    r"automatic reply|delivery status notification|undeliverable)",
     re.I,
 )
 
@@ -78,16 +70,23 @@ def correspondents(value):
     return addresses
 
 
-def annotate(rows, notes):
+def annotate_batches(batches, notes):
     """Newest first. Match replies only within a thread and with the same correspondent."""
     recorded = {(n.message, n.quote) for n in notes if n.kind == "mine" and n.part is None}
     latest = {}
+    contacts = lru_cache(maxsize=512)(correspondents)
+    for rows in batches:
+        annotate(rows, recorded, latest, contacts)
+        yield rows
+
+
+def annotate(rows, recorded, latest, contacts):
     for row in rows:
         folder = row["folder"]
         if folder not in ("INBOX", "SENT", "ARCHIVE"):
             continue
         sent = folder == "SENT"
-        row["contacts"] = correspondents(row["recipients"] if sent else row["sender"])
+        row["contacts"] = contacts(row["recipients"] if sent else row["sender"])
         analysis = row["analysis"] = dict(row["analysis"])
         if AUTO.search(row["subject"]):
             analysis["reply"] = False
@@ -124,7 +123,7 @@ def scan(db, owner, account, *, period=None, search_body=False):
     stmt = (
         select(
             messages.c.id,
-            messages.c.folder,
+            visible_folder.label("folder"),
             messages.c.subject,
             messages.c.sender,
             messages.c.recipients,
@@ -139,7 +138,7 @@ def scan(db, owner, account, *, period=None, search_body=False):
         .where(
             accounts.c.owner == owner,
             messages.c.account == account,
-            messages.c.folder.in_(["INBOX", "SENT", "ARCHIVE"]),
+            visible_folder.in_(["INBOX", "SENT", "ARCHIVE"]),
         )
         .order_by(messages.c.received.desc(), messages.c.id)
     )
@@ -148,7 +147,7 @@ def scan(db, owner, account, *, period=None, search_body=False):
     if period:
         stmt = stmt.where(messages.c.received.between(*period))
     rows = [dict(row) for row in db.execute(stmt).mappings()]
-    return annotate(rows, notes), notes
+    return next(annotate_batches([rows], notes)), notes
 
 
 def inferred_cards(rows):

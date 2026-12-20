@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 from backend.db import engine, messages
@@ -13,6 +14,77 @@ def test_promises_are_verbatim_and_not_quoted():
 Вчера Пётр написал:
 Пришлю документы завтра."""
     assert outgoing(body) == (["В пятницу пришлю расчёт.", "Подготовлю договор."], "Согласуете?")
+
+
+def test_mail_tracks_replies_across_batches(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+
+    def item(i):
+        return record(
+            box,
+            "bulk",
+            i,
+            True,
+            dict(
+                sender="test@example.org",
+                recipients="test@example.org",
+                thread="pair" if i in (0, 300) else str(i),
+                subject="Тема",
+                received=100 + i,
+                body="Что выбрать?",
+                files=[],
+            ),
+            "SENT" if i == 300 else "INBOX",
+        )
+
+    with engine.begin() as db:
+        db.execute(messages.insert(), [item(i) for i in range(301)])
+    rows = [r for r in c.get("/api/mail/" + box).json() if r["epoch"] == "bulk"]
+    assert [r["uid"] for r in rows] == list(range(300, -1, -1))
+    assert rows[-2]["analysis"]["reply"]
+    assert not rows[-1]["analysis"]["reply"]
+    stream = c.get("/api/mail/" + box, headers={"Accept": "application/x-ndjson"})
+    first, second, end = map(json.loads, stream.content.split(b"\n")[:-1])
+    assert len(first) == 256 and end is None
+    assert [r["id"] for r in (first + second)[-301:]] == [r["id"] for r in rows]
+    assert not second[-1]["analysis"]["reply"]
+    assert all("body" not in row for row in first + second)
+    headers = {"Accept": "application/x-ndjson", "X-Mail-Cursor": stream.headers["X-Mail-Cursor"]}
+    assert c.get("/api/mail/" + box, headers=headers).status_code == 204
+    with engine.begin() as db:
+        db.execute(messages.delete().where(messages.c.id == rows[0]["id"]))
+    delta = c.get("/api/mail/" + box, headers=headers)
+    removed, changed, end = map(json.loads, delta.content.split(b"\n")[:-1])
+    assert removed == {"replace": [rows[0]["id"]]} and end is None
+    assert len(changed) == 1 and changed[0]["id"] == rows[-1]["id"]
+    assert changed[0]["analysis"]["reply"]
+    headers["X-Mail-Cursor"] = "0"
+    assert c.get("/api/mail/" + box, headers=headers).content.startswith(b"[")
+
+
+def test_body_search_and_read_are_private(register):
+    create, _ = register
+    c, other = create(), create("other@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    mid = c.get("/api/mail/" + box).json()[0]["id"]
+    with engine.begin() as db:
+        db.execute(
+            messages.update().where(messages.c.id == mid).values(body="Открыть отчёт за декабрь")
+        )
+    url = "/api/body-matches/" + box
+    detail = "/api/message/" + mid
+    assert c.post(url, json={"text": "ОТЧЕТ"}).json() == []
+    assert c.post(url, json={"text": "ОТЧЕТ", "quick": True}).json() == [mid]
+    assert c.get(detail).json() == {"body": "Открыть отчёт за декабрь"}
+    assert (
+        other.get(detail).status_code
+        == other.post(url, json={"text": "декабрь"}).status_code
+        == 404
+    )
+    assert (
+        other.get("/api/mail/" + box, headers={"Accept": "application/x-ndjson"}).status_code == 404
+    )
 
 
 def test_followup_cycle(register, monkeypatch):

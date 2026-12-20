@@ -47,7 +47,7 @@ test("Уведомления: выбор ящика, приватность и �
       next_event: "2027-01-02",
     }));
     await page.route("**/api/me", (route) =>
-      route.fulfill({ json: { ...data, accounts: boxes } }),
+      route.fulfill({ json: { ...data, desktop: true, accounts: boxes } }),
     );
     await page.route("**/api/mail/*", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/memory/*", (route) => route.fulfill({ json: [] }));
@@ -56,6 +56,37 @@ test("Уведомления: выбор ящика, приватность и �
     );
     await page.clock.setFixedTime(new Date("2027-01-01T08:55:00+09:00"));
     await page.goto(origin + "/app");
+    let reconnects = 0;
+    await page.route("**/api/reconnect", (route) => {
+      reconnects++;
+      return route.fulfill({ json: { queued: 2 } });
+    });
+    await expect(page.locator(".shell")).toBeVisible();
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("openmail-resume"));
+      window.dispatchEvent(new Event("openmail-resume"));
+    });
+    await expect(page.locator(".network-status")).toContainText("в очереди");
+    expect(reconnects).toBe(1);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", {
+        value: false,
+        configurable: true,
+      });
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("openmail-resume"));
+    });
+    await expect(page.locator(".network-status")).toContainText("Без сети");
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", {
+        value: true,
+        configurable: true,
+      });
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+    await expect(page.locator(".network-status")).toContainText("в очереди");
+    expect(reconnects).toBe(2);
     await page.getByRole("button", { name: "Настройки", exact: true }).click();
     await page.getByRole("button", { name: "Почта", exact: true }).click();
     const toggle = page.getByRole("button", {

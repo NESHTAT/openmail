@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -18,6 +18,8 @@ import {
 import { api, client, fields, useAction } from "./client";
 import { ModelSettings } from "./model-settings";
 import { MailNotifications } from "./notifications";
+import { Appearance } from "./appearance";
+import { PixelSettings } from "./pixel";
 import type { Me } from "./main";
 import "./settings.css";
 
@@ -29,47 +31,249 @@ const sections = [
   ["Данные", Database],
 ] as const;
 
-function Themes() {
-  const [theme, set] = useState(localStorage.theme || "system");
+function BackupSettings() {
+  const [busy, lock] = useState(false);
+  const [name, saved] = useState("");
+  const [error, warn] = useState("");
+  async function create(form: HTMLFormElement) {
+    if (busy) return;
+    const password = new FormData(form).get("password");
+    form.reset();
+    lock(true);
+    saved("");
+    warn("");
+    try {
+      saved((await api("backup", { password })).name);
+    } catch (e) {
+      warn(e instanceof Error ? e.message : "Не удалось создать копию.");
+    } finally {
+      lock(false);
+    }
+  }
   return (
-    <div className="theme-choices" role="group" aria-label="Тема оформления">
-      {(
-        [
-          ["light", "Светлая", Sun],
-          ["dark", "Тёмная", Moon],
-          ["system", "Системная", Monitor],
-        ] as const
-      ).map(([id, title, Icon]) => (
-        <button
-          key={id}
-          aria-pressed={theme === id}
-          onClick={() => {
-            localStorage.theme = id;
-            document.documentElement.dataset.theme = id;
-            set(id);
+    <>
+      <h2>Резервная копия на компьютере</h2>
+      <div className="pref-panel">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create(e.currentTarget);
           }}
         >
-          <div className={"theme-sample " + id} aria-hidden="true">
-            <div>
-              <i />
-              <i />
-              <i />
-            </div>
-            <div>
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-          </div>
-          <span>
-            <Icon />
-            {title}
-            {theme === id && <Check />}
-          </span>
+          <p>
+            Для профиля с одним аккаунтом. Сохраняет базу всех ящиков, включая
+            письма, черновики и настройки Пикселя. Дождитесь сохранения правок.
+          </p>
+          <label>
+            Пароль OpenMail
+            <input
+              required
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              disabled={busy}
+            />
+          </label>
+          <button className="primary" disabled={busy}>
+            {busy ? "Создаю и проверяю…" : "Создать резервную копию"}
+          </button>
+          {error && <p role="alert">{error}</p>}
+          {name && (
+            <p role="status">
+              Готово: backups/{name}. Перенесите архив на другой носитель.
+              Сохраните openmail.key отдельно — без него восстановление
+              невозможно.
+            </p>
+          )}
+          <details>
+            <summary>Где найти копию и как восстановить?</summary>
+            <p>
+              Папка OpenMail: на Mac — ~/Library/Application Support/OpenMail, в
+              Windows — %LOCALAPPDATA%/OpenMail, в Linux —
+              $XDG_DATA_HOME/OpenMail или ~/.local/share/OpenMail. Архивы
+              находятся в backups, ключ openmail.key — рядом с папкой backups.
+            </p>
+            <p>
+              Полностью завершите OpenMail. Переименуйте прежнюю папку, создайте
+              пустую на её месте. Скопируйте туда ключ и архив, назвав архив
+              restore.openmail. Запустите приложение и войдите с паролем на
+              момент копирования.
+            </p>
+            <p>
+              Старая очередь не отправится автоматически. Сверьте «Исходящие» с
+              почтовым сервером. Копии сохраняются до ручного удаления.
+            </p>
+          </details>
+        </form>
+      </div>
+    </>
+  );
+}
+
+function SmtpSettings({ box }: { box: Me["accounts"][number] }) {
+  const [busy, lock] = useState(false);
+  const [error, warn] = useState("");
+  const [status, tell] = useState("");
+  async function save(form: HTMLFormElement, reset = false) {
+    if (busy) return;
+    const data = Object.fromEntries(new FormData(form));
+    lock(true);
+    warn("");
+    tell("Проверяю…");
+    try {
+      await api(
+        "smtp/" + box.id,
+        reset ? null : { ...data, port: Number(data.port) },
+      );
+      form.reset();
+      await client.invalidateQueries({ queryKey: ["me"] });
+      tell(reset ? "Настройки сброшены" : "SMTP проверен и сохранён.");
+    } catch (e) {
+      tell("");
+      warn(e instanceof Error ? e.message : "Не удалось сохранить SMTP.");
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <details className="smtp-settings">
+      <summary>
+        Свой SMTP{box.smtp_host ? ` · ${box.smtp_host}:${box.smtp_port}` : ""}
+      </summary>
+      <form
+        key={JSON.stringify([
+          box.smtp_host,
+          box.smtp_port,
+          box.smtp_login,
+          box.smtp_sender,
+        ])}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(e.currentTarget);
+        }}
+      >
+        <p>
+          Проверим вход на сервер без отправки письма. Укажите отдельные данные
+          SMTP для {box.login}.
+        </p>
+        <label>
+          Сервер SMTP
+          <input
+            name="host"
+            required
+            maxLength={253}
+            placeholder="smtp.example.org"
+            defaultValue={box.smtp_host ?? ""}
+            autoComplete="off"
+          />
+        </label>
+        <label>
+          Защита соединения
+          <select name="port" defaultValue={box.smtp_port ?? 587}>
+            <option value={587}>STARTTLS · 587</option>
+            <option value={465}>TLS · 465</option>
+          </select>
+        </label>
+        <label>
+          Адрес отправителя
+          <input
+            name="sender"
+            type="email"
+            required
+            defaultValue={
+              box.smtp_sender ?? (box.login.includes("@") ? box.login : "")
+            }
+          />
+        </label>
+        <label>
+          Логин SMTP
+          <input
+            name="login"
+            required
+            autoComplete="off"
+            defaultValue={box.smtp_login ?? box.login}
+          />
+        </label>
+        <label>
+          Пароль SMTP
+          <input
+            name="password"
+            type="password"
+            required
+            autoComplete="new-password"
+          />
+        </label>
+        <button className="primary" disabled={busy}>
+          Проверить и сохранить SMTP
         </button>
-      ))}
-    </div>
+        {box.smtp_host && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              if (
+                confirm(
+                  "Сбросить пользовательский SMTP и вернуться к стандартным настройкам?",
+                )
+              )
+                void save(e.currentTarget.form!, true);
+            }}
+          >
+            Сбросить SMTP
+          </button>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {status && <p role="status">{status}</p>}
+      </form>
+    </details>
+  );
+}
+
+function Themes() {
+  const [theme, set] = useState(localStorage.theme || "system");
+  function choose(id: string) {
+    document.documentElement.dataset.theme = id;
+    set(id);
+    localStorage.theme = id;
+  }
+  return (
+    <>
+      <div className="theme-choices" role="group" aria-label="Тема оформления">
+        {(
+          [
+            ["light", "Светлая", Sun],
+            ["dark", "Тёмная", Moon],
+            ["system", "Системная", Monitor],
+          ] as const
+        ).map(([id, title, Icon]) => (
+          <button
+            key={id}
+            aria-pressed={theme === id}
+            onClick={() => choose(id)}
+          >
+            <div className={"theme-sample " + id} aria-hidden="true">
+              <div>
+                <i />
+                <i />
+                <i />
+              </div>
+              <div>
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+            </div>
+            <span>
+              <Icon />
+              {title}
+              {theme === id && <Check />}
+            </span>
+          </button>
+        ))}
+      </div>
+      <Appearance resetTheme={() => choose("system")} />
+    </>
   );
 }
 
@@ -256,34 +460,37 @@ export function Settings({
               <h2>Почтовые ящики</h2>
               <div className="pref-panel">
                 {me.accounts.map((a) => (
-                  <div key={a.id} className="pref-row">
-                    <div>
-                      <strong>{a.login}</strong>
-                      <p>
-                        {a.host
-                          ? `${a.host} · ${a.state} · ${a.days} дн.`
-                          : "Демонстрационные письма"}
-                      </p>
-                      {a.last_sync ? (
+                  <Fragment key={a.id}>
+                    <div className="pref-row">
+                      <div>
+                        <strong>{a.login}</strong>
                         <p>
-                          Синхронизация:{" "}
-                          {new Date(a.last_sync * 1000).toLocaleString("ru")}
+                          {a.host
+                            ? `${a.protocol === "ews" ? "EWS" : "IMAP"} · ${a.host} · ${a.state} · ${a.days} дн.`
+                            : "Демонстрационные письма"}
                         </p>
-                      ) : null}
+                        {a.last_sync ? (
+                          <p>
+                            Синхронизация:{" "}
+                            {new Date(a.last_sync * 1000).toLocaleString("ru")}
+                          </p>
+                        ) : null}
+                      </div>
+                      <button onClick={() => choose(a.id)}>Открыть</button>
+                      <button
+                        className="danger"
+                        disabled={busy}
+                        onClick={() =>
+                          confirm(
+                            `Отключить ${a.login} и удалить все локальные данные этого ящика?`,
+                          ) && submit(`accounts/${a.id}/delete`, {}, false)
+                        }
+                      >
+                        Отключить
+                      </button>
                     </div>
-                    <button onClick={() => choose(a.id)}>Открыть</button>
-                    <button
-                      className="danger"
-                      disabled={busy}
-                      onClick={() =>
-                        confirm(
-                          `Отключить ${a.login} и удалить все локальные данные этого ящика?`,
-                        ) && submit(`accounts/${a.id}/delete`, {}, false)
-                      }
-                    >
-                      Отключить
-                    </button>
-                  </div>
+                    {a.host && me.smtp_enabled && <SmtpSettings box={a} />}
+                  </Fragment>
                 ))}
                 <div className="pref-row">
                   <button className="primary" onClick={() => choose("")}>
@@ -358,9 +565,15 @@ export function Settings({
               </div>
             </>
           )}
-          {section === "Ассистент" && <ModelSettings email={me.email} />}
+          {section === "Ассистент" && (
+            <>
+              <PixelSettings accounts={me.accounts} />
+              <ModelSettings email={me.email} />
+            </>
+          )}
           {section === "Данные" && (
             <>
+              {me.desktop && <BackupSettings />}
               <h2>Экспорт</h2>
               <div className="pref-panel">
                 <div className="pref-row">
@@ -389,7 +602,8 @@ export function Settings({
                 >
                   <p>
                     Локальные данные всех ящиков будут удалены навсегда. Письма
-                    на почтовых серверах сохранятся.
+                    на почтовых серверах сохранятся. Созданные ранее копии нужно
+                    удалить отдельно.
                   </p>
                   <label>
                     Текущий пароль

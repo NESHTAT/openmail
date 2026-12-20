@@ -1,4 +1,65 @@
 const find = (selector) => document.querySelector(selector);
+
+async function suggestDownload() {
+  const actions = find(".actions");
+  const download = actions.querySelector('a[href="#install"]');
+  const demo = actions.querySelector('a[href="#example"]');
+  const { userAgent: ua, userAgentData: hints, maxTouchPoints } = navigator;
+  const mac = /Macintosh/i.test(ua) || hints?.platform === "macOS";
+  if (
+    hints?.mobile ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+    (mac && maxTouchPoints > 1)
+  ) {
+    actions.prepend(demo);
+    demo.classList.add("cta");
+    download.classList.remove("cta");
+    download.textContent = "Для компьютера";
+    return;
+  }
+
+  if (/CrOS|FreeBSD|OpenBSD/i.test(ua)) return;
+  const system = mac
+    ? "macOS"
+    : /Windows NT/i.test(ua)
+      ? "Windows"
+      : /Linux/i.test(ua)
+        ? "Linux"
+        : null;
+  if (!system) return;
+  const file = find(`.downloads [data-system="${system}"]`);
+  if (!file) return;
+
+  // Safari also reports "Intel Mac" on Apple Silicon. Only trust explicit CPU hints.
+  if (
+    system !== "macOS" &&
+    /\b(arm\w*|aarch64|i[3-6]86|ppc\w*|riscv\w*|Win32)\b/i.test(ua)
+  ) return;
+  if (hints?.platform === system && hints.getHighEntropyValues) {
+    try {
+      const { architecture, bitness } = await hints.getHighEntropyValues([
+        "architecture",
+        "bitness",
+      ]);
+      if (
+        bitness === "32" ||
+        (architecture && architecture !== (mac ? "arm" : "x86"))
+      ) return;
+    } catch {
+      // Architecture may be unavailable. Keep the requirements visible next to the button.
+    }
+  }
+  const direct = document.createElement("a");
+  direct.className = "cta";
+  direct.href = file.href;
+  direct.textContent = `Скачать для ${system}`;
+  direct.setAttribute("aria-describedby", "build-format");
+  find("#build-format").textContent = file.querySelector("span").textContent;
+  find(".build-info").hidden = false;
+  download.replaceWith(direct);
+}
+suggestDownload();
+
 const menu = find("#menu");
 function expand(value) {
   menu.setAttribute("aria-expanded", String(value));

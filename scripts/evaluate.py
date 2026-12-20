@@ -1,12 +1,20 @@
 """uv run python -m scripts.evaluate — local rules only, no credentials required."""
 
+import argparse
 import json
 from pathlib import Path
 from time import perf_counter
 
 from backend.intelligence import analyze
 
-corpus = json.loads((Path(__file__).resolve().parents[1] / "tests/corpus.json").read_text())
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--extra", action="store_true", help="Evaluate the additional synthetic examples"
+)
+name = "corpus_extra.json" if parser.parse_args().extra else "corpus.json"
+corpus = json.loads(
+    (Path(__file__).resolve().parents[1] / "tests" / name).read_text(encoding="utf-8")
+)
 correct = tp = fp = fn = cited = 0
 start = perf_counter()
 for subject, body, category, task in corpus:

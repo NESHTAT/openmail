@@ -1,15 +1,11 @@
 import socket
 import socketserver
-import ssl
 import threading
-from datetime import UTC, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from time import perf_counter
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from backend import connector, worker
@@ -26,6 +22,8 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
             if cmd == b"CAPABILITY":
                 reply = b"* CAPABILITY IMAP4rev1\r\n"
             elif cmd.startswith(b"LOGIN "):
+                if "barrier" in state:
+                    state["barrier"].wait(timeout=8)
                 if state.get("expired"):
                     self.wfile.write(tag + b" NO auth failed\r\n")
                     continue
@@ -61,6 +59,9 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
                     + data
                     + b")\r\n"
                 )
+                if int(cmd.split()[2]) == state.get("disconnect_uid"):
+                    self.wfile.write(reply[: -len(data) // 2])
+                    return
             elif cmd == b"LOGOUT":
                 self.wfile.write(b"* BYE closing\r\n" + tag + b" OK done\r\n")
                 return
@@ -71,43 +72,17 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
 
 
 @pytest.fixture
-def stand(monkeypatch, tmp_path):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "imap.example.org")])
-    start = datetime.now(UTC)
-    cert = (
-        x509.CertificateBuilder()
-        .issuer_name(name)
-        .subject_name(name)
-        .public_key(key.public_key())
-        .serial_number(42)
-        .not_valid_before(start - timedelta(days=1))
-        .not_valid_after(start + timedelta(days=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("imap.example.org")]), False)
-        .sign(key, hashes.SHA256())
-    )
-    path = tmp_path / "fixture.pem"
-    path.write_bytes(
-        cert.public_bytes(serialization.Encoding.PEM)
-        + key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(path)
-    monkeypatch.setenv("SSL_CERT_FILE", str(path))
+def stand(monkeypatch, mail_tls):
     msg = EmailMessage()
     msg["Message-ID"] = "<same@example.org>"
     msg["Subject"] = "Проект"
     msg.set_content("Проверьте документ.", charset="windows-1251")
     msg.add_attachment(b"fake", maintype="application", subtype="pdf", filename="тест.pdf")
-    with socketserver.TCPServer(("127.0.0.1", 0), FixtureIMAP) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), FixtureIMAP) as server:
         server.state = dict(
             ids=[1, 2], epoch=10, flags=b"", reads=0, fail=False, message=msg.as_bytes()
         )
-        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        server.socket = mail_tls.wrap_socket(server.socket, server_side=True)
         connect = socket.create_connection
         monkeypatch.setattr(connector, "resolve", lambda host: "127.0.0.1")
         monkeypatch.setattr(
@@ -124,6 +99,68 @@ def stand(monkeypatch, tmp_path):
             thread.join()
 
 
+def test_parallel_mailboxes(stand, register):
+    c = register[0]()
+    boxes = [
+        c.post(
+            "/api/accounts", json=dict(host="imap.example.org", login=name, password="test-secret")
+        ).json()
+        for name in ("first", "second")
+    ]
+    stand["barrier"] = threading.Barrier(2)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(worker.tick) for _ in boxes]
+        assert all(job.result(timeout=15) for job in jobs)
+    assert not worker.tick()
+    for box in boxes:
+        rows = c.get("/api/mail/" + box).json()
+        assert sorted(row["uid"] for row in rows) == [1, 2]
+        assert all(row["account"] == box for row in rows)
+
+
+def test_custom_exchange_preflight(register, monkeypatch, stand):
+    c = register[0]()
+    params = dict(exchange=True, login=r"CORP\demo", host=" IMAP.Example.org ", password="fixture")
+    monkeypatch.setenv("IMAP_HOSTS", "imap.gmail.com")
+    assert c.post("/api/accounts", json=params).status_code == 400
+    monkeypatch.setenv("OPENMAIL_DESKTOP_CUSTOM_IMAP", "1")
+    assert c.get("/api/me").json()["custom_imap"]
+    stand["expired"] = True
+    assert c.post("/api/accounts", json=params).status_code == 400
+    assert not c.get("/api/me").json()["accounts"]
+    stand["expired"] = False
+    assert c.post("/api/accounts", json=params).is_success
+    assert stand["selected"] == [b"EXAMINE INBOX"]
+    box = c.get("/api/me").json()["accounts"][0]
+    assert box["host"] == "imap.example.org" and box["login"] == params["login"]
+    assert box["smtp"] is None and "secret" not in box
+
+
+def test_custom_exchange_host_boundaries(monkeypatch):
+    monkeypatch.setenv("OPENMAIL_DESKTOP_CUSTOM_IMAP", "1")
+    monkeypatch.setenv("IMAP_HOSTS", "")
+    for host in (
+        "127.0.0.1",
+        "localhost",
+        "mail.example.org/owa",
+        "https://mail.example.org",
+        "mail.example.org:993",
+        "bad..example.org",
+        "outlook.office365.com",
+    ):
+        assert not connector.custom_host(host)
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *args, **kw: [(0, 0, 0, 0, ("10.0.0.2", 993))]
+    )
+    with pytest.raises(ValueError):
+        connector.resolve("mail.example.org")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kw: [(0, 0, 0, 0, ("8.8.8.8", 993))])
+    assert connector.resolve("mail.example.org") == "8.8.8.8"
+    monkeypatch.delenv("OPENMAIL_DESKTOP_CUSTOM_IMAP")
+    with pytest.raises(ValueError):
+        connector.resolve("mail.example.org")
+
+
 def test_provider_selection(register, monkeypatch):
     c = register[0]()
     params = dict(login=" Test@YA.RU ", password="test-secret")
@@ -134,6 +171,71 @@ def test_provider_selection(register, monkeypatch):
     box = c.get("/api/me").json()["accounts"][0]
     assert (box["host"], box["login"]) == ("imap.yandex.ru", "Test@YA.RU")
     assert connector.suggested_host("test@mail.ru.example.org") is None
+
+
+def test_reconnect_after_interruption(stand, register, monkeypatch):
+    from backend.main import app
+
+    create, _ = register
+    c, other = create(), create("other@example.org")
+    path = "/api/reconnect"
+    assert c.post(path).status_code == 404
+    monkeypatch.setattr(app.state, "desktop", True, raising=False)
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    assert worker.tick()
+    assert c.post(path).json() == {"queued": 0}
+    mail = "/api/mail/" + box
+    message = c.get(mail).json()[0]
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    stand["fail"] = True
+    assert worker.tick()
+    assert c.post(
+        "/api/message/" + message["id"], json={"draft": "Без сети", "previous_draft": ""}
+    ).is_success
+    assert other.post(path).json() == {"queued": 0}
+    assert c.post(path).json() == {"queued": 1}
+    assert c.post(path).json() == {"queued": 0}
+    stand["fail"] = False
+    assert worker.tick()
+    assert c.get(mail).json()[0]["draft"] == "Без сети"
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0, last_sync=0, lease="active"))
+    assert c.post(path).json() == {"queued": 0}
+    stand["expired"] = True
+    assert worker.tick()
+    assert c.post(path).json() == {"queued": 0}
+    assert not worker.tick()
+
+
+def test_disconnect_mid_download_preserves_snapshot(stand, register):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    path = "/api/mail/" + box
+    assert worker.tick()
+    mid = c.get(path).json()[0]["id"]
+    c.post("/api/message/" + mid, json={"draft": "Ответ", "previous_draft": ""}).raise_for_status()
+    before = c.get(path).json()
+    stand.update(ids=[1, 2, 3, 4], flags=b"\\Seen", disconnect_uid=4)
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    assert worker.tick()
+    assert c.get(path).json() == before
+    assert stand["reads"] == 4
+    with engine.begin() as db:
+        row = db.execute(select(accounts)).one()
+        assert row.errors == 1 and row.lease is None and row.due > worker.now()
+        db.execute(accounts.update().values(due=0))
+    del stand["disconnect_uid"]
+    assert worker.tick()
+    after = c.get(path).json()
+    assert sorted(m["uid"] for m in after) == [1, 2, 3, 4]
+    assert all(not m["unread"] for m in after)
+    assert next(m for m in after if m["id"] == mid)["draft"] == "Ответ"
 
 
 def test_sync_over_tls(stand, register):
@@ -457,6 +559,9 @@ def test_read_attachment_rechecks_source(stand, register, monkeypatch):
     assert stand["reads"] == 2
     assert c.post(path + "/0").is_success and stand["reads"] == 2
     c.post(path + "/0/remove")
+    assert c.post(path + "/0/preview").json()["text"] == "План встречи"
+    assert c.get(path).json() == []
     stand["epoch"] += 1
+    assert c.post(path + "/0/preview").status_code == 409
     assert c.post(path + "/0").status_code == 409
-    assert c.get(path).json() == [] and stand["reads"] == 2
+    assert c.get(path).json() == [] and stand["reads"] == 3

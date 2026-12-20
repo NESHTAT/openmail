@@ -25,6 +25,30 @@ test("Новое письмо: форматирование, вложение, �
     const click = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
     await page.goto(origin + "/app");
+    await click("Ответить всем");
+    const reply = page.getByRole("dialog", { name: "Ответить всем" });
+    await expect(reply.getByLabel("Кому")).toHaveValue("anna@example.org");
+    await expect(reply.getByLabel("Тема")).toHaveValue(/^Re: Макеты/);
+    await expect(reply.locator("blockquote")).toContainText("первый экран");
+    await expect(reply.locator(".letter-file")).toHaveCount(0);
+    await click("Сохранить и закрыть");
+    await click("Переслать");
+    const forward = page.getByRole("dialog", { name: "Переслать" });
+    await expect(forward.getByLabel("Кому")).toHaveValue("");
+    await expect(forward.locator(".letter-file")).toHaveCount(2);
+    await click("Убрать Скан заказа.jpg");
+    await click("Сохранить и закрыть");
+    await click("Черновики");
+    await page
+      .locator(".letters")
+      .getByText(/^Fwd: Макеты/)
+      .click();
+    await expect(page.locator(".letter-file")).toHaveCount(1);
+    await expect(page.locator(".letter-file")).toContainText(
+      "План экранов.csv",
+    );
+    await click("Сохранить и закрыть");
+    await click("Входящие");
     await click("Написать");
     const dialog = page.getByRole("dialog", { name: "Новое письмо" });
     await dialog.getByLabel("Кому").fill("anna@example.org");
@@ -63,9 +87,12 @@ test("Новое письмо: форматирование, вложение, �
     const download = page.waitForEvent("download");
     await click("Скачать EML");
     expect((await download).suggestedFilename()).toBe("OpenMail.eml");
-    const [row] = await (
+    const rows = await (
       await page.request.get(origin + "/api/letters/" + box)
     ).json();
+    const row = rows.find(
+      (item: { subject: string }) => item.subject === "План обсуждения",
+    );
     expect(
       (
         await post(`letters/${box}/${row.id}`, {
@@ -87,6 +114,53 @@ test("Новое письмо: форматирование, вложение, �
     await click("Сохранить и закрыть");
     await expect(page.locator(".letters")).toContainText("Другой текст");
     await expect(page.locator(".letters")).toContainText("Новая версия");
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.locator(".letters").getByText("Новая версия").click();
+    await dialog.getByLabel("Скрытая копия").fill("private@example.org");
+    await click("Проверить отправку");
+    const confirmation = page.getByRole("dialog", {
+      name: "Подтверждение отправки",
+    });
+    await expect(confirmation).toContainText("private@example.org");
+    await expect(confirmation).toContainText("План.txt");
+    await click("Отмена");
+    await expect(dialog.getByLabel("Кому")).toHaveValue("anna@example.org");
+    await click("Проверить отправку");
+    await confirmation.getByLabel("Когда отправить").selectOption("later");
+    await expect(
+      confirmation.getByText("Запланировать проверку"),
+    ).toBeDisabled();
+    const tomorrow = new Date(Date.now() + 86400000);
+    await confirmation
+      .getByLabel("Дата и время")
+      .fill(
+        new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000)
+          .toISOString()
+          .slice(0, 16),
+      );
+    await click("Запланировать проверку");
+    await expect(dialog.getByRole("status")).toContainText("Запланировано");
+    await click("Закрыть");
+    await click("Исходящие");
+    await page.locator(".letters").getByText("Новая версия").click();
+    await click("Отменить отправку");
+    await click("Черновики");
+    await page.locator(".letters").getByText("Новая версия").click();
+    await expect(dialog.getByLabel("Скрытая копия")).toHaveValue(
+      "private@example.org",
+    );
+    await expect(dialog).toContainText("План.txt");
+    await click("Проверить отправку");
+    await click("Проверить без отправки");
+    await expect(dialog.getByRole("status")).toContainText(
+      "Демо · без отправки",
+    );
+    await click("Закрыть");
+    await click("Исходящие");
+    await page.locator(".letters").getByText("Новая версия").click();
+    const receipt = page.getByRole("dialog", { name: "Исходящие" });
+    await expect(receipt).toContainText("План.txt");
+    await expect(receipt.getByRole("textbox")).toHaveCount(0);
   } finally {
     await post("security?delete=true", { password });
   }

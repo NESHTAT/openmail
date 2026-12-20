@@ -1,29 +1,57 @@
+import errno
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field, StrictBool
+from pydantic_core import to_json
 from sqlalchemy import func, select
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import backup
 from .agent import chat, contact_report, mailbox_report, project_name, project_report
 from .attachments import DEMO_NAME, DEMO_SCAN
 from .attachments import router as attachment_router
-from .auth import cipher, now, router, throttle, user
+from .auth import cipher, now, router, throttle, user, verify
+from .auth import key as profile_key
 from .calendar import calendar_rows
 from .calendar import router as calendar_router
 from .compose import router as compose_router
-from .connector import PROVIDERS, hosts, suggested_host
+from .connector import (
+    PROVIDERS,
+    AuthorizationExpired,
+    Imap,
+    custom_host,
+    desktop_custom_imap,
+    hosts,
+    permitted,
+    suggested_host,
+)
 from .db import accounts as a
-from .db import documents, engine, events, letters, memory, projects
+from .db import (
+    documents,
+    engine,
+    events,
+    letters,
+    memory,
+    projects,
+    schema,
+    users,
+    visible_folder,
+    visible_unread,
+)
 from .db import messages as m
-from .followups import annotate
+from .delivery import custom_login, server
+from .ews import Exchange as EWS
+from .followups import annotate_batches
 from .intelligence import categories, converse, infer
 from .mail_oauth import options as oauth_options
 from .mail_oauth import router as oauth_router
@@ -31,8 +59,10 @@ from .memory import entries
 from .memory import router as memory_router
 from .models import active, credential
 from .models import router as models_router
+from .organize import router as organize_router
 from .rules import Rules, apply_rules
-from .search import Filters, parse, search
+from .sandbox import SOCKET
+from .search import Filters, parse, project_matches, search
 from .worker import record
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -41,6 +71,7 @@ app.include_router(attachment_router)
 app.include_router(memory_router)
 app.include_router(calendar_router)
 app.include_router(compose_router)
+app.include_router(organize_router)
 app.include_router(models_router)
 app.include_router(oauth_router)
 app.add_middleware(
@@ -99,7 +130,13 @@ def me(u=Depends(user)):
                 a.c.days,
                 a.c.last_sync,
                 a.c.oauth,
+                a.c.protocol,
+                a.c.smtp_host,
+                a.c.smtp_port,
+                a.c.smtp_sender,
+                a.c.smtp_login,
                 a.c.folders,
+                a.c.local_folders,
                 a.c.inbox_cursor["sequence"].as_integer().label("arrival"),
                 select(func.min(memory.c.due))
                 .select_from(memory.join(m))
@@ -113,7 +150,7 @@ def me(u=Depends(user)):
                 .label("next_event"),
                 select(func.count())
                 .select_from(m)
-                .where(m.c.account == a.c.id, m.c.folder == "INBOX", m.c.unread == 1)
+                .where(m.c.account == a.c.id, visible_folder == "INBOX", visible_unread == 1)
                 .scalar_subquery()
                 .label("unread"),
             )
@@ -122,8 +159,13 @@ def me(u=Depends(user)):
         )
         return dict(
             email=u.email,
-            accounts=[dict(r) for r in rows.mappings()],
+            desktop=getattr(app.state, "desktop", False),
+            accounts=[dict(r, smtp=server(r)) for r in rows.mappings()],
             hosts=hosts(),
+            custom_imap=desktop_custom_imap(),
+            document_parser=Path(SOCKET).is_socket(),
+            ews_enabled=desktop_custom_imap() or bool(os.getenv("EWS_HOSTS")),
+            smtp_enabled=desktop_custom_imap() or bool(os.getenv("SMTP_HOSTS")),
             providers=PROVIDERS,
             oauth=oauth_options(),
             ai=active(c, u.id),
@@ -133,6 +175,8 @@ def me(u=Depends(user)):
 
 class Account(BaseModel):
     host: str = ""
+    exchange: bool = False
+    protocol: Literal["imap", "ews"] = "imap"
     login: str = Field(default="", max_length=254, pattern=r"^[^\x00-\x1f]*$")
     password: str = Field(default="", max_length=512, pattern=r"^[^\x00-\x1f]*$")
     days: Literal[7, 30, 90] = 7
@@ -146,13 +190,52 @@ def add(b: Account, request: Request, u=Depends(user)):
         b = Account(demo=True, login="Демонстрация")
     else:
         b.login = b.login.strip()
+        b.host = b.host.strip().lower()
         suggested = suggested_host(b.login)
         if suggested and b.host and b.host != suggested:
             raise HTTPException(400, "Сервер IMAP не соответствует адресу почты")
         b.host = b.host or suggested or ""
         if b.host == "outlook.office365.com":
             raise HTTPException(400, "Используйте вход через Microsoft")
-        if b.host not in hosts() or not b.login or not b.password:
+        if not b.login or not b.password:
+            raise HTTPException(400, "Введите логин и пароль")
+        if b.protocol == "ews":
+            if not permitted(b.host, "EWS"):
+                raise HTTPException(
+                    400,
+                    "Укажите разрешённое имя сервера Exchange. Для сервера OpenMail проверьте EWS_HOSTS.",
+                )
+            try:
+                EWS(b.host, b.login, b.password).find("INBOX", 1)
+            except AuthorizationExpired:
+                raise HTTPException(
+                    400, "Exchange отклонил вход. Проверьте логин и поддержку Basic через HTTPS."
+                ) from None
+            except Exception:
+                raise HTTPException(
+                    400,
+                    "Не удалось открыть EWS. Проверьте публичное имя, сертификат и доступ к /EWS/Exchange.asmx.",
+                ) from None
+        elif b.exchange:
+            if not custom_host(b.host):
+                raise HTTPException(
+                    400, "Укажите DNS-имя своего сервера Exchange без https://, порта и пути."
+                )
+            if not desktop_custom_imap() and b.host not in hosts():
+                raise HTTPException(400, "Сервер Exchange не разрешён в IMAP_HOSTS.")
+            try:
+                with Imap(b.host, b.login, b.password).inbox():
+                    pass
+            except AuthorizationExpired:
+                raise HTTPException(
+                    400, "Exchange отклонил вход. Проверьте логин, пароль и разрешение IMAP LOGIN."
+                ) from None
+            except Exception:
+                raise HTTPException(
+                    400,
+                    "Не удалось открыть входящие. Проверьте публичное имя сервера, IMAP, TLS-сертификат и порт 993.",
+                ) from None
+        elif b.host not in hosts():
             raise HTTPException(400, "Проверьте параметры IMAP и список разрешённых серверов")
     id = secrets.token_hex(16)
     with engine.begin() as c:
@@ -166,6 +249,7 @@ def add(b: Account, request: Request, u=Depends(user)):
                 owner=u.id,
                 login=b.login,
                 host=b.host,
+                protocol=b.protocol,
                 secret=cipher.encrypt(b.password.encode()).decode(),
                 days=b.days,
                 state="Демо" if b.demo else "В очереди",
@@ -220,6 +304,54 @@ def account(c, id, u):
     if not row:
         raise HTTPException(404)
     return row
+
+
+Tone = Literal["Деловой", "Дружелюбный", "Кратко", "Официальный"]
+
+
+class ContactStyle(BaseModel, extra="forbid", str_strip_whitespace=True):
+    contact: str = Field(min_length=1, max_length=254, pattern=r"^[^\x00-\x1f]+$")
+    tone: Tone
+
+
+class Preferences(BaseModel, extra="forbid"):
+    revision: int = Field(ge=0, lt=2**63 - 1, strict=True)
+    tone: Tone
+    by_name: StrictBool
+    contacts: list[ContactStyle] = Field(max_length=100)
+
+
+@app.get("/api/pixel/{box}")
+def preferences(box: str, u=Depends(user)):
+    with engine.connect() as c:
+        row = account(c, box, u)
+        return dict(
+            revision=row.pixel_revision,
+            **(row.pixel or dict(tone="Деловой", by_name=True, contacts=[])),
+        )
+
+
+@app.post("/api/pixel/{box}")
+def set_preferences(box: str, b: Preferences, u=Depends(user)):
+    with engine.begin() as c:
+        row = account(c, box, u)
+        seen = set()
+        for item in b.contacts:
+            item.contact = item.contact.casefold()
+            if item.contact in seen:
+                raise HTTPException(422, "Контакт повторяется.")
+            if row.host or "@" in item.contact:
+                if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", item.contact):
+                    raise HTTPException(422, "Для контакта нужен один адрес почты.")
+            seen.add(item.contact)
+        data = b.model_dump(exclude={"revision"})
+        if not c.execute(
+            a.update()
+            .where(a.c.id == box, a.c.owner == u.id, a.c.pixel_revision == b.revision)
+            .values(pixel=data, pixel_revision=b.revision + 1)
+        ).rowcount:
+            raise HTTPException(409, "Настройки уже изменились. Обновите страницу.")
+        return dict(revision=b.revision + 1, **data)
 
 
 class Template(BaseModel, extra="forbid", str_strip_whitespace=True):
@@ -281,7 +413,7 @@ def update_rules(box: str, b: Rules, preview: bool = False, u=Depends(user)):
             stmt = (
                 select(
                     m.c.id,
-                    m.c.folder,
+                    visible_folder.label("folder"),
                     m.c.category,
                     m.c.analysis,
                     m.c.sender,
@@ -289,7 +421,7 @@ def update_rules(box: str, b: Rules, preview: bool = False, u=Depends(user)):
                     m.c.body,
                     m.c.files,
                 )
-                .where(m.c.account == box, m.c.folder.in_(["INBOX", "ARCHIVE"]))
+                .where(m.c.account == box, visible_folder.in_(["INBOX", "ARCHIVE"]))
                 .order_by(m.c.received.desc(), m.c.id)
             )
             samples = []
@@ -463,15 +595,23 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
 def export(u=Depends(user)):
     with engine.connect() as c:
         boxes = c.execute(
-            select(a.c.id, a.c.host, a.c.login, a.c.days, a.c.rules, a.c.replies).where(
-                a.c.owner == u.id
-            )
+            select(
+                a.c.id,
+                a.c.host,
+                a.c.login,
+                a.c.protocol,
+                a.c.days,
+                a.c.rules,
+                a.c.replies,
+                a.c.pixel,
+                a.c.local_folders,
+            ).where(a.c.owner == u.id)
         ).mappings()
         data = [dict(b) for b in boxes]
         for box in data:
             box["projects"] = project_list(c, box["id"])
             box["letters"] = [
-                dict(r)
+                {key: value for key, value in r.items() if key != "scheduled_route"}
                 for r in c.execute(select(letters).where(letters.c.account == box["id"])).mappings()
             ]
             box["events"] = [dict(r) for r in c.execute(calendar_rows(u.id, box["id"])).mappings()]
@@ -488,6 +628,48 @@ def export(u=Depends(user)):
         {"email": u.email, "accounts": data},
         headers={"Content-Disposition": "attachment; filename=openmail.json"},
     )
+
+
+class SMTPConfig(BaseModel, extra="forbid"):
+    host: str = Field(max_length=253)
+    port: Literal[465, 587]
+    sender: EmailStr
+    login: str = Field(min_length=1, max_length=254, pattern=r"^[^\x00-\x1f]+$")
+    password: str = Field(min_length=1, max_length=512, pattern=r"^[^\x00-\x1f]+$")
+
+
+@app.post("/api/smtp/{id}")
+def configure_smtp(id: str, request: Request, b: SMTPConfig | None = None, u=Depends(user)):
+    with engine.connect() as db:
+        row = account(db, id, u)
+        if not row.host:
+            raise HTTPException(400, "В демоящике нет отправки.")
+    if b:
+        throttle(request, u.email, "connect")
+        b.host = b.host.strip().lower()
+        if not permitted(b.host, "SMTP"):
+            raise HTTPException(400, "Проверьте имя SMTP и список SMTP_HOSTS.")
+        if not b.sender.isascii():
+            raise HTTPException(400, "Для отправки нужен адрес латиницей.")
+        try:
+            custom_login(b.host, b.port, b.login, b.password).close()
+        except Exception:
+            raise HTTPException(
+                400, "Не удалось войти в SMTP. Проверьте сервер, порт, TLS и данные входа."
+            ) from None
+    with engine.begin() as db:
+        if not db.execute(
+            a.update()
+            .where(a.c.id == id, a.c.owner == u.id)
+            .values(
+                smtp_host=b.host if b else None,
+                smtp_port=b.port if b else None,
+                smtp_login=b.login if b else None,
+                smtp_sender=b.sender if b else None,
+                smtp_secret=cipher.encrypt(b.password.encode()).decode() if b else None,
+            )
+        ).rowcount:
+            raise HTTPException(404)
 
 
 class Credential(BaseModel):
@@ -512,6 +694,61 @@ def renew(id: str, b: Credential, request: Request, u=Depends(user)):
                 state="В очереди",
             )
         )
+
+
+class BackupRequest(BaseModel, extra="forbid"):
+    password: str = Field(max_length=256)
+
+
+@app.post("/api/backup")
+def make_backup(b: BackupRequest, request: Request, u=Depends(user)):
+    state = getattr(app.state, "profile", None)
+    if not state or not getattr(app.state, "desktop", False):
+        raise HTTPException(404)
+    throttle(request, u.email, "backup")
+    if not backup.busy.acquire(blocking=False):
+        raise HTTPException(409, "Копия уже создаётся.")
+    try:
+        with engine.connect() as c:
+            hashed = c.scalar(select(users.c.password).where(users.c.id == u.id))
+        if not hashed or not verify(hashed, b.password):
+            raise HTTPException(403, "Проверьте пароль OpenMail.")
+        return {"name": backup.snapshot(state, u.id, hashed, profile_key)}
+    except backup.ProfileChanged:
+        raise HTTPException(409, "Нужен профиль с одним аккаунтом и актуальным паролем.")
+    except HTTPException:
+        raise
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(507, "Недостаточно места для копии. Освободите место и повторите.")
+        raise HTTPException(500, "Копия не создана. Проверьте доступ к папке.")
+    except Exception:
+        raise HTTPException(500, "Копия не создана. Проверьте свободное место и доступ к папке.")
+    finally:
+        backup.busy.release()
+
+
+@app.post("/api/reconnect")
+def reconnect(request: Request, u=Depends(user)):
+    """Wake only idle desktop readers; never retry outbound delivery here."""
+    if not getattr(app.state, "desktop", False):
+        raise HTTPException(404)
+    throttle(request, u.email, "reconnect")
+    stamp = now()
+    with engine.begin() as c:
+        queued = c.execute(
+            a.update()
+            .where(
+                a.c.owner == u.id,
+                a.c.host != "",
+                a.c.lease.is_(None),
+                a.c.due.is_not(None),
+                a.c.state.in_(["Готово", "Ошибка подключения или чтения"]),
+                (a.c.errors > 0) | (func.coalesce(a.c.last_sync, 0) < stamp - 30),
+            )
+            .values(due=stamp, state="В очереди")
+        ).rowcount
+    return {"queued": queued}
 
 
 @app.post("/api/accounts/{id}/{action}")
@@ -592,18 +829,125 @@ def folder_sync(id: str, b: FolderSync, request: Request, u=Depends(user)):
         )
 
 
-@app.get("/api/mail/{id}")
-def mail(id: str, u=Depends(user)):
+def mail_batches(id, owner, rules, compact, changes=None):
     with engine.connect() as c:
-        box = account(c, id, u)
-        rows = [
-            dict(r)
-            for r in c.execute(
-                select(m).where(m.c.account == id).order_by(m.c.received.desc(), m.c.id)
-            ).mappings()
+        scope = (m.c.account == id) & (a.c.owner == owner)
+        if changes is not None:
+            ids, threads = changes
+            # A single OR can make SQLite scan the entire mailbox in date order.
+            affected = select(m.c.id).where(m.c.id.in_(ids))
+            if threads:
+                affected = affected.union(
+                    select(m.c.id).where(m.c.account == id, m.c.thread.in_(threads))
+                )
+            scope &= m.c.id.in_(affected)
+        notes = c.execute(entries(owner, id)).all()
+        groups = project_list(c, id) if compact else []
+        result = c.execute(
+            select(
+                *(col for col in m.c if col.name not in ("folder", "unread")),
+                m.c.folder.label("source_folder"),
+                visible_folder.label("folder"),
+                visible_unread.label("unread"),
+            )
+            .join(a)
+            .where(scope)
+            .order_by(m.c.received.desc(), m.c.id)
+            .execution_options(yield_per=256)
+        ).mappings()
+        batches = ([dict(row) for row in batch] for batch in result.partitions(256))
+        for rows in annotate_batches(batches, notes):
+            apply_rules(rows, rules)
+            if compact:
+                for row in rows:
+                    if groups and row["folder"] in ("INBOX", "ARCHIVE", "SENT"):
+                        row["project_ids"] = [
+                            p["id"] for p in groups if project_matches(row, p["terms"])
+                        ]
+                    for field in ("body", "epoch", "uid", "mime_sha256", "ews_id"):
+                        row.pop(field, None)
+            yield to_json(rows)
+
+
+def mail_changes(c, box, cursor):
+    log = schema.tables.get("mail_log")
+    if log is None:
+        return {}, None
+    seq = c.scalar(select(func.max(log.c.seq)).where(log.c.account == box)) or 0
+    headers = {"X-Mail-Cursor": str(seq), "Cache-Control": "no-store"}
+    if not re.fullmatch(r"[0-9]{1,19}", cursor) or not 0 <= seq - int(cursor) <= 256:
+        return headers, None
+    if seq == int(cursor):
+        return headers, ([], [])
+    rows = c.execute(select(log).where(log.c.account == box, log.c.seq > int(cursor))).all()
+    if any(row.mid is None for row in rows):
+        return headers, None
+    return headers, (sorted({r.mid for r in rows}), sorted({r.thread for r in rows if r.thread}))
+
+
+@app.get("/api/mail/{id}")
+def mail(id: str, request: Request, u=Depends(user)):
+    compact = request.headers.get("accept") == "application/x-ndjson"
+    with engine.connect() as c:
+        if compact and c.dialect.name == "sqlite":
+            # Read rules and cursor in the same snapshot. Later writes are replayed
+            # on the next refresh even if already visible to the streaming query.
+            c.exec_driver_sql("BEGIN")
+        elif compact and c.dialect.name == "postgresql":
+            c.execution_options(isolation_level="REPEATABLE READ")
+        rules = account(c, id, u).rules
+        if compact:
+            headers, changes = mail_changes(c, id, request.headers.get("x-mail-cursor", ""))
+    if compact:
+        if changes is not None and not changes[0]:
+            return Response(status_code=204, headers=headers)
+
+        def stream():
+            if changes is not None:
+                yield to_json({"replace": changes[0]}) + b"\n"
+            for batch in mail_batches(id, u.id, rules, True, changes):
+                yield batch + b"\n"
+            # A broken connection must not turn a partial mailbox into a complete one.
+            yield b"null\n"
+
+        return StreamingResponse(stream(), media_type="application/x-ndjson", headers=headers)
+    output = BytesIO()
+    output.write(b"[")
+    for batch in mail_batches(id, u.id, rules, False):
+        if output.tell() > 1:
+            output.write(b",")
+        output.write(batch[1:-1])
+    output.write(b"]")
+    return Response(output.getvalue(), media_type="application/json")
+
+
+class BodySearch(BaseModel, extra="forbid"):
+    text: str = Field(min_length=1, max_length=500)
+    quick: bool = False
+
+
+@app.post("/api/body-matches/{id}")
+def body_matches(id: str, b: BodySearch, u=Depends(user)):
+    def normalize(value):
+        return value.lower().replace("ё", "е") if b.quick else value.lower()
+
+    needle = normalize(b.text)
+    stmt = select(m.c.id, m.c.body).join(a).where(a.c.owner == u.id, m.c.account == id)
+    if b.quick:
+        stmt = stmt.where(visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]))
+    with engine.connect() as c:
+        account(c, id, u)
+        return [
+            mid
+            for mid, body in c.execute(stmt.execution_options(yield_per=100))
+            if needle in normalize(body or "")
         ]
-        apply_rules(rows, box.rules)
-        return annotate(rows, c.execute(entries(u.id, id)))
+
+
+@app.get("/api/message/{id}")
+def read_message(id: str, u=Depends(user)):
+    with engine.connect() as c:
+        return {"body": source(c, id, u).body}
 
 
 def source(c, id, u):
