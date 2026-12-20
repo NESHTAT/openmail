@@ -23,6 +23,6 @@
     "@types/react-dom": "^19",
     "prettier": "^3",
     "typescript": "^5.8",
-    "vite": "^7"
+    "vite": "^8"
   }
 }
