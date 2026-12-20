@@ -41,6 +41,28 @@ INDIRECT = re.compile(
     re.I,
 )
 PLEASE = re.compile(r"\bplease\s+(?:send|review|prepare|confirm|check|forward)\b", re.I)
+POLITE = re.compile(
+    r"^(?:не могли бы вы (?:забронировать|проверить|подготовить|уточнить|прислать|"
+    r"подтвердить|отправить|согласовать)|would you mind (?:checking|sending|reviewing|"
+    r"forwarding|confirming|preparing))\b",
+    re.I,
+)
+QUOTED = re.compile(r'«[^«»\n]*»|“[^“”\n]*”|"[^"\n]*"')
+BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def request_sentences(body, sentences):
+    if not QUOTED.search(body):
+        for sentence in sentences:
+            yield sentence, sentence
+        return
+    # Keep offsets intact so a quoted example cannot split a sentence or become a task.
+    masked = QUOTED.sub(lambda match: "_" * len(match[0]), body)
+    start = 0
+    for boundary in BOUNDARY.finditer(masked):
+        yield body[start : boundary.start()].strip(), masked[start : boundary.start()].strip()
+        start = boundary.end()
+    yield body[start:].strip(), masked[start:].strip()
 
 
 def analyze(subject, body):
@@ -60,11 +82,13 @@ def analyze(subject, body):
         if re.search(pattern, text, re.IGNORECASE):
             category = label
             break
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", body) if s.strip()]
+    sentences = [s.strip() for s in BOUNDARY.split(body) if s.strip()]
     requests = []
     question = False
-    for s in [] if AUTO.search(subject) else sentences:
-        if HISTORY.match(s):
+    for original, s in [] if AUTO.search(subject) else request_sentences(body, sentences):
+        if not s:
+            continue
+        if HISTORY.match(original):
             break
         if s.startswith((">", "|", "«", "“", '"')) or re.search(
             r"\b(не прошу|не нужно|не присылайте|не надо|не требуется|не следует|"
@@ -80,6 +104,7 @@ def analyze(subject, body):
         if (
             indirect
             or please
+            or POLITE.match(s)
             or re.search(
                 r"\b(прошу|пришлите|подготовьте|проверьте|согласуйте|подтвердите|отправьте|"
                 r"could you)\b",
@@ -89,14 +114,14 @@ def analyze(subject, body):
         ):
             if (indirect or please) and category == "Информация":
                 category = "Работа"
-            if s[:500] in requests:
+            if original[:500] in requests:
                 continue
-            requests.append(s[:500])
+            requests.append(original[:500])
             if len(requests) == 8:
                 break
     task = requests[0] if requests else None
     return dict(
-        version="rules-4",
+        version="rules-5",
         requests=requests,
         category=category,
         summary=" ".join(sentences[:2])[:350],

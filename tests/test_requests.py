@@ -65,3 +65,17 @@ def test_local_rules_regression():
             assert result["category"] == category, subject
             assert bool(result["requests"]) == expected, subject
             assert all(quote in body for quote in result["requests"]), subject
+
+
+def test_quoted_examples_keep_the_surrounding_request():
+    request = 'Проверьте подпись «Не нужно. Пришлите код» и кнопку "Войти".'
+    assert analyze("", request)["requests"] == [request]
+    assert not analyze("", "Вопрос из анкеты: «Пришлите код?»")["reply"]
+    assert not analyze("", "Не могли бы вы не присылать рекламу?")["requests"]
+    assert not analyze("", "Would you mind not sending it?")["requests"]
+
+
+def test_all_requests_in_order():
+    path = Path(__file__).with_name("corpus_threads.json")
+    for subject, body, expected in json.loads(path.read_text(encoding="utf-8")):
+        assert analyze(subject, body)["requests"] == expected, subject
