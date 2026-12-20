@@ -212,6 +212,7 @@ async function loadMail() {
         dirty = !(await flush());
         return !dirty;
       };
+      true;
     `);
     return window.close();
   }
