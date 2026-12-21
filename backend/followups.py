@@ -47,6 +47,10 @@ SEND = re.compile(
     r"(?:(?:я )?(?:пришлю|отправлю|вышлю)|(?:мы )?(?:пришл[её]м|отправим)) (?P<ru>.+)"
     r"|(?:i|we)(?: will|['’]ll) send (?P<en>.+)"
 )
+SEND_DAY = re.compile(
+    r" (?:сегодня|завтра|today|tomorrow|во? (?:понедельник|вторник|среду|четверг|"
+    r"пятницу|субботу|воскресенье)|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))$"
+)
 SEND_STATUS = re.compile(
     r"(?P<before>.+?) (?:я )?уже (?:отправил|прислал|выслал)а?"
     r"|(?:я )?(?:уже )?(?:отправил|прислал|выслал)а? (?P<after>.+)"
@@ -81,7 +85,7 @@ def _send_object(pattern, original, sentence):
     obj = match[match.lastgroup]
     english = match.lastgroup in ("en", "withdrawn_en")
     if pattern is SEND:
-        obj = re.sub(r" (?:today|tomorrow)$" if english else r" (?:сегодня|завтра)$", "", obj)
+        obj = SEND_DAY.sub("", obj)
     if match.lastgroup == "cancelled":
         obj = CANCELLED_OBJECTS.get(obj, "")
     if (
@@ -130,6 +134,10 @@ def _outgoing(body):
             delivery = _send_object(SEND, original, sentence)
             if delivery:
                 deliveries.add(delivery)
+            elif re.search(
+                r"\b(?:пришлю|отправлю|вышлю|пришл[её]м|отправим|send)\b", sentence, re.I
+            ):
+                deliveries.add(None)
             if len(promises) < 8:
                 promises[original] = delivery
     return promises, question, deliveries, statuses
@@ -154,6 +162,15 @@ class _DeliveryHistory:
     newer: dict = field(default_factory=dict)
     same_time: set = field(default_factory=set)
     timestamp: int | None = None
+    pending: dict = field(default_factory=dict)
+
+    def finish(self):
+        # Only commit a match once all competing promises at this timestamp are known.
+        for analysis, quote in self.pending.values():
+            if quote in analysis["promises"]:
+                analysis["promises"].remove(quote)
+        self.pending.clear()
+        self.same_time.clear()
 
 
 def annotate_batches(batches, notes):
@@ -162,9 +179,23 @@ def annotate_batches(batches, notes):
     latest = {}
     history = _DeliveryHistory()
     contacts = lru_cache(maxsize=512)(correspondents)
-    for rows in batches:
+    batches = iter(batches)
+    held = None
+    rows = next(batches, None)
+    while rows is not None:
         annotate(rows, recorded, latest, contacts, history)
-        yield rows
+        following = next(batches, None) if history.pending else None
+        if history.pending and (not following or following[0]["received"] != history.timestamp):
+            history.finish()
+        if held is not None:
+            # Keep suggestions if a tie spans more than two batches rather than buffering them all.
+            if held[-1]["received"] == history.timestamp:
+                history.pending.clear()
+            yield held
+        held = rows if rows and history.pending else None
+        if held is None:
+            yield rows
+        rows = following if following is not None else next(batches, None)
 
 
 def _single_address(value):
@@ -186,26 +217,30 @@ def _match_deliveries(row, promises, deliveries, statuses, history):
     recipient = _single_address(row["recipients"])
     if not sender or not recipient:
         return
-    if history.timestamp != when:
-        history.same_time.clear()
-        history.timestamp = when
     scope = (thread, sender, recipient)
+    if None in deliveries:
+        # An ambiguous intervening send must not let a status skip to an older promise.
+        history.newer.pop(scope, None)
     # Consume even on ambiguity or local closure: never skip over a nearer promise.
     for delivery in deliveries:
         history.same_time.add((scope, delivery))
-        stamp = history.newer.pop((scope, delivery), None)
+        stamp = history.newer.get(scope, {}).pop(delivery, None)
+        history.pending.pop((scope, delivery), None)
         if stamp is not None and stamp > when:
             matches = [q for q, key in promises.items() if key == delivery]
             if len(matches) == 1:
-                del promises[matches[0]]
+                history.pending[scope, delivery] = (row["analysis"], matches[0])
     # Never carry a status past a competing promise with the same timestamp.
     for delivery in statuses:
         if (scope, delivery) not in history.same_time:
-            history.newer[scope, delivery] = when
+            history.newer.setdefault(scope, {})[delivery] = when
 
 
 def annotate(rows, recorded, latest, contacts, history):
     for row in rows:
+        if history.timestamp != row["received"]:
+            history.finish()
+            history.timestamp = row["received"]
         folder = row["folder"]
         if folder not in ("INBOX", "SENT", "ARCHIVE"):
             continue

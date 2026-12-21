@@ -204,7 +204,30 @@ def test_equal_timestamp_status_does_not_skip_a_promise(reverse):
     assert next(r for r in pair if r["id"] == "2")["analysis"]["promises"] == [promise]
 
 
-@pytest.mark.parametrize("recent", ["Пришлю договор сегодня.", "Завтра пришлю договор."])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_two_promises_at_same_time_are_ambiguous(reverse):
+    pair = [sent_row(2, "Пришлю договор сегодня."), sent_row(2, "Пришлю договор завтра.", id="b")]
+    if reverse:
+        pair.reverse()
+    list(annotate_batches([[sent_row(3, "Отправил договор."), pair[0]], [pair[1]]], []))
+    for row in pair:
+        assert row["analysis"]["promises"] == [row["body"]]
+
+
+def test_ambiguous_send_prevents_skipping_to_an_older_promise():
+    rows = [
+        sent_row(3, "Отправил договор."),
+        sent_row(2, "Пришлю договор до конца месяца."),
+        sent_row(1, "Пришлю договор."),
+    ]
+    next(annotate_batches([rows], []))
+    for row in rows[1:]:
+        assert row["analysis"]["promises"] == [row["body"]]
+
+
+@pytest.mark.parametrize(
+    "recent", ["Пришлю договор сегодня.", "Завтра пришлю договор.", "Пришлю договор в пятницу."]
+)
 def test_status_matches_nearest_dated_promise(recent):
     rows = [
         sent_row(3, "Договор уже выслал.", sender="Demo <demo@example.org>"),
