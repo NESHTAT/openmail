@@ -74,6 +74,45 @@ test("Быстрый поиск: команды, контакты, файлы и
       await expect(body).toHaveCSS("font-size", "15px");
       await click("Настройки");
       await click("Тёмная");
+      const appearance = page.getByRole("region", { name: "Вид почты" });
+      for (const width of [1440, 1024, 768, 375, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        const failures = await appearance.evaluate((section) => {
+          const errors: string[] = [];
+          const bounds = section.getBoundingClientRect();
+          for (const button of section.querySelectorAll("button")) {
+            const box = button.getBoundingClientRect();
+            const dot = button.querySelector("i")?.getBoundingClientRect();
+            const text = Array.from(button.childNodes).find(
+              (node) => node.nodeType === Node.TEXT_NODE,
+            );
+            const range = document.createRange();
+            if (text) range.selectNodeContents(text);
+            if (
+              box.bottom > bounds.bottom + 1 ||
+              box.right > bounds.right + 1 ||
+              box.left < bounds.left - 1 ||
+              button.scrollWidth > button.clientWidth + 1 ||
+              button.scrollHeight > button.clientHeight + 1 ||
+              (dot && (dot.width !== dot.height || dot.width < 20)) ||
+              (text && range.getClientRects().length > 1)
+            )
+              errors.push(button.title || button.innerText);
+          }
+          return errors;
+        });
+        expect(failures, `Вид почты: ${width}px`).toEqual([]);
+        const panel = page.locator(".preferences");
+        expect(
+          await panel.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBeTruthy();
+        const logout = await panel.getByText("Выход из аккаунта").boundingBox();
+        const reset = await appearance
+          .getByRole("button", { name: "Сбросить оформление" })
+          .boundingBox();
+        expect(reset!.y + reset!.height).toBeLessThanOrEqual(logout!.y);
+      }
+      await page.setViewportSize({ width: 1280, height: 840 });
       await click("Зелёный");
       await click("Плотно");
       await click("Без текста");
