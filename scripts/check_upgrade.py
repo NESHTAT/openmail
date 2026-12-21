@@ -20,7 +20,7 @@ from smoke_desktop import running
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
-    "--local", action="store_true", help="Test profile continuity across two ZIPs without Sparkle"
+    "--local", action="store_true", help="Test upgrade and offline snapshot restore without Sparkle"
 )
 parser.add_argument("old", type=Path)
 parser.add_argument("old_sha256")
@@ -46,6 +46,20 @@ def version(archive, digest):
     return int(metadata["CFBundleVersion"]), metadata["CFBundleShortVersionString"]
 
 
+PROFILE = Path("Library/Application Support/OpenMail")
+
+
+def manifest(directory):
+    files = {}
+    for path in directory.rglob("*"):
+        if path.is_symlink():
+            raise RuntimeError("Unexpected link in temporary profile")
+        if path.is_file():
+            with path.open("rb") as stream:
+                files[path.relative_to(directory)] = hashlib.file_digest(stream, "sha256").digest()
+    return files
+
+
 def check_draft(app, home, password, phase):
     env = dict(
         os.environ,
@@ -57,9 +71,9 @@ def check_draft(app, home, password, phase):
         AI_BASE="",
         AI_KEY="",
     )
-    state = home / "Library/Application Support/OpenMail"
+    state = home / PROFILE
     database = state / "mail.sqlite"
-    with running(app / "Contents/Helpers/OpenMailEngine", env):
+    with running(app / "Contents/Helpers/OpenMailEngine", env) as engine:
         if not database.is_file():
             raise RuntimeError("Missing temporary desktop database")
         subprocess.run(
@@ -69,7 +83,13 @@ def check_draft(app, home, password, phase):
             check=True,
             timeout=60,
         )
-    with closing(sqlite3.connect(database)) as db:
+        if engine.poll() is not None:
+            raise RuntimeError(f"Desktop engine exited early: {phase}")
+    if engine.returncode != 0:
+        raise RuntimeError(f"Desktop engine failed to stop cleanly: {phase}")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("SELECT COUNT(*) FROM messages WHERE draft != ''").fetchone() != (2,):
+            raise RuntimeError(f"Expected two persisted demo drafts: {phase}")
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise RuntimeError("Desktop profile integrity check failed")
     return (state / "openmail.key").read_bytes()
@@ -91,6 +111,12 @@ with tempfile.TemporaryDirectory() as temp:
     password = secrets.token_urlsafe(24)
     key = check_draft(app, home, password, "before")
     if args.local:
+        # Both engines are stopped. Never open the upgraded database with the old engine.
+        snapshot = folder / "snapshot"
+        expected_files = manifest(home / PROFILE)
+        shutil.copytree(home / PROFILE, snapshot)
+        if manifest(snapshot) != expected_files:
+            raise RuntimeError("Incomplete offline snapshot")
         candidate = folder / "candidate"
         candidate.mkdir()
         subprocess.run(["ditto", "-x", "-k", args.new, candidate], check=True)
@@ -98,7 +124,18 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run([*verify[:-1], updated], check=True)
         if check_draft(updated, home, password, "after") != key:
             raise RuntimeError("Desktop profile key changed during update")
+        if check_draft(updated, home, password, "restart") != key:
+            raise RuntimeError("Desktop profile key changed after restart")
         print(f"Local ZIPs {old} → {new}: profile key, SQLite integrity and drafts OK")
+        restored = folder / "restored"
+        shutil.copytree(snapshot, restored / PROFILE)
+        if manifest(restored / PROFILE) != expected_files:
+            raise RuntimeError("Restored profile differs from pre-upgrade snapshot")
+        if check_draft(app, restored, password, "rollback") != key:
+            raise RuntimeError("Desktop profile key changed during restore")
+        if check_draft(app, restored, password, "restored") != key:
+            raise RuntimeError("Restored profile key changed after restart")
+        print(f"Rollback to build {old} from pre-upgrade snapshot: key, SQLite and drafts OK")
         raise SystemExit(0)
     driver = folder / "UpdateCheck.app"
     contents = driver / "Contents"

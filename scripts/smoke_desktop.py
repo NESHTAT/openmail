@@ -132,9 +132,19 @@ def recovery(executable, env, profile):
             assert client.get("/api/me").status_code == 401
             client.post("/api/auth", json=dict(action="login", **credentials)).raise_for_status()
             assert [r["delivery"] for r in client.get(letters).json()] == ["unknown", "unknown"]
-            assert (
-                client.get(path).raise_for_status().json()[0]["draft"] == "Проверка восстановления"
-            )
+            restored = client.get(path).raise_for_status().json()[0]
+            if restored["id"] != message["id"] or restored["draft"] != "Проверка восстановления":
+                raise RuntimeError("Unexpected restored demo message")
+    return credentials["password"], database, restored["id"]
+
+
+def verify_window_draft(database, message_id):
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise RuntimeError("Desktop profile integrity check failed after window exit")
+        row = db.execute("SELECT draft FROM messages WHERE id=?", (message_id,)).fetchone()
+        if row != ("Проверка выхода Electron",):
+            raise RuntimeError("Last editor change was not persisted on window exit")
 
 
 def main():
@@ -208,18 +218,20 @@ def main():
         ):
             env[key] = str(profile)
         env.update(OPENMAIL_NO_BROWSER="1", OPENMAIL_PORT="18188", IMAP_HOSTS="", OTP_SMTP_HOST="")
-        recovery(executable, env, profile)
+        password, database, message_id = recovery(executable, env, profile)
         print(f"{archive.name}: startup, UI, session and backup recovery passed")
         if sys.platform != "darwin":
             if sys.platform == "linux" and "--installed" in sys.argv:
                 launcher = "/opt/OpenMail/OpenMail"
             subprocess.run(
                 [app / launcher, "--check-window", f"--user-data-dir={profile / 'chromium'}"],
-                env=env,
+                env=env | {"OPENMAIL_CHECK_PASSWORD": password},
                 check=True,
                 timeout=100,
             )
-            print(f"{archive.name}: login window, renderer isolation and shutdown passed")
+            verify_window_draft(database, message_id)
+            package = "Installed DEB" if Path(launcher).is_absolute() else archive.name
+            print(f"{package}: renderer isolation and draft on immediate window close passed")
 
 
 if __name__ == "__main__":
