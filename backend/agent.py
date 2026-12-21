@@ -39,8 +39,8 @@ def suggested_reply(row):
     return f"{greeting}! {body}"
 
 
-def weekly_review(db, owner, account, offset):
-    now = datetime.now(UTC)
+def weekly_review(db, owner, account, offset, minutes=0):
+    now = datetime.now(timezone(timedelta(minutes=minutes)))
     today = now.date().isoformat()
     start = int((now - timedelta(days=7)).timestamp())
     end = int(now.timestamp())
@@ -111,13 +111,13 @@ def weekly_review(db, owner, account, offset):
         )
     rows, _ = scan(db, owner, account)
     sent = [r for r in rows if r["folder"] == "SENT" and start <= (r["received"] or 0) <= end]
-    candidates = inferred_cards(sent)
+    candidates = inferred_cards(sent, now.tzinfo)
     cards.extend(candidates)
     reply = (
         f"За 7 дней проверено писем: {scanned} входящих, {len(sent)} отправленных.\n"
         f"Открытых обязательств: {promises}, из них просрочено: {overdue}.\n"
         f"Отдельных просьб: {requests}.\n\n"
-        "Учитываю подтверждённые обязательства по этим письмам и все прежние просрочки (UTC). "
+        "Учитываю подтверждённые обязательства по этим письмам и все прежние просрочки по местному времени. "
         f"Возможных обещаний в отправленных: {len(candidates)}."
     )
     return {"reply": reply, "sources": cards[offset : offset + 10], "total": len(cards)}
@@ -371,7 +371,7 @@ def review_result(db, owner, account, rows, notes, now, offset, heading, scope, 
                 **proposal,
             )
         )
-    possible = inferred_cards([r for r in rows if r["folder"] == "SENT"])
+    possible = inferred_cards([r for r in rows if r["folder"] == "SENT"], now.tzinfo)
     cards.extend(possible)
     summary = [
         heading,
@@ -464,10 +464,15 @@ def mailbox_report(db, owner, account, question, offset, timezone_minutes):
     if re.search(r"недел|(?:7|семь) дней", q) and re.search(
         r"разбор|разбери|обещан|обещал|обязательств|просроч|подготовь ответ|черновик", q
     ):
-        return weekly_review(db, owner, account, offset)
-    if re.search(
-        r"сводк|дайджест|итоги дня|что (?:нового )?сегодня|daily digest", q
-    ) and not re.search(r"недел|7 дней", q):
+        return weekly_review(db, owner, account, offset, timezone_minutes)
+    if re.fullmatch(
+        r"(?:пиксель[, ]+)?(?:что (?:мне )?(?:нужно |надо )?сделать сегодня|"
+        r"(?:мои )?(?:приоритеты|дела|план) на сегодня|что требует моего внимания)",
+        q,
+    ) or (
+        re.search(r"сводк|дайджест|итоги дня|что (?:нового )?сегодня|daily digest", q)
+        and not re.search(r"недел|7 дней", q)
+    ):
         return report(db, owner, account, "daily", offset, timezone_minutes)
     if re.search(r"обещал|мои обещания|мои обязательства|что я обещаю", q):
         return report(db, owner, account, "promises", offset, timezone_minutes)

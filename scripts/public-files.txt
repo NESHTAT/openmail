@@ -29,6 +29,7 @@ backend/organize.py
 backend/preview.py
 backend/connector.py
 backend/db.py
+backend/deadlines.py
 backend/demo-scan.jpg
 backend/documents.py
 backend/followups.py

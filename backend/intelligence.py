@@ -47,7 +47,8 @@ POLITE = re.compile(
     r"forwarding|confirming|preparing))\b",
     re.I,
 )
-QUOTED = re.compile(r'«[^«»\n]*»|“[^“”\n]*”|"[^"\n]*"')
+QUOTE_MARK = re.compile(r'[«»“”"]')
+QUOTE_END = {"«": "»", "“": "”", '"': '"'}
 BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 NO_REPLY = re.compile(
     r"^(?:пожалуйста,\s*|please\s+)?(?:ответ(?:а)? не (?:нужен|нужно|требуется)|"
@@ -69,15 +70,79 @@ NEGATED = re.compile(
 )
 
 
+def quote_spans(text):
+    # Keep only complete outer pairs. A missing closing mark must not hide the rest of the mail.
+    stack = []
+    pending = {end: [] for end in QUOTE_END.values()}
+    spans = []
+    for match in QUOTE_MARK.finditer(text):
+        mark, pos = match[0], match.start()
+        if pending.get(mark):
+            # A stray inner mark must not block an unambiguous outer closing mark.
+            depth = pending[mark][-1]
+            _, start, children = stack[depth]
+            while len(stack) > depth:
+                pending[stack.pop()[0]].pop()
+            del spans[children:]
+            spans.append((start, pos + 1))
+        elif mark in QUOTE_END:
+            if mark == '"' and pos and text[pos - 1].isdigit():
+                continue  # A measurement such as 24" does not start a quotation.
+            end = QUOTE_END[mark]
+            pending[end].append(len(stack))
+            stack.append((end, pos, len(spans)))
+    return spans
+
+
+def masked_lines(body):
+    if not QUOTE_MARK.search(body):
+        for line in body.splitlines():
+            line = line.strip()
+            if line and not line.startswith((">", "|")):
+                yield line, line
+        return
+
+    text = "".join(
+        "\n" if line.lstrip().startswith((">", "|")) else line
+        for line in body.splitlines(keepends=True)
+    )
+    original, masked = [], []
+    start = 0
+    for left, right in quote_spans(text):
+        prefix = text[start:left]
+        original.append(prefix)
+        masked.append(prefix)
+        quoted = text[left:right]
+        wrapped_title = (
+            len(quoted) <= 100
+            and len(quoted.splitlines()) == 2
+            and prefix.rstrip(" \t")[-1:].isalnum()
+            and not re.search(r"[.!?:]", quoted)
+        )
+        if not wrapped_title and len(quoted.splitlines()) > 1:
+            # Resume on a new line so the closing fragment cannot become part of a task.
+            original.append("\n")
+            masked.append("\n")
+        else:
+            # Keep inline titles verbatim and preserve offsets for sentence boundaries.
+            original.append(quoted)
+            masked.append("_" * (right - left))
+        start = right
+    original.append(text[start:])
+    masked.append(text[start:])
+    text = "".join(original)
+    offset = 0
+    for visible in "".join(masked).splitlines(keepends=True):
+        end = offset + len(visible)
+        if visible.strip():
+            yield text[offset:end].strip(), visible.strip()
+        offset = end
+
+
 def request_sentences(body):
-    for line in body.splitlines():
-        line = line.strip()
-        if not line or line.startswith((">", "|")):
-            continue
-        if HISTORY.match(line):
+    for line, masked in masked_lines(body):
+        if HISTORY.match(masked):
             return
-        # Keep offsets intact so a quoted example cannot split a sentence or become a task.
-        masked = QUOTED.sub(lambda match: "_" * len(match[0]), line)
         start = 0
         for boundary in BOUNDARY.finditer(masked):
             yield line[start : boundary.start()], masked[start : boundary.start()]
@@ -127,7 +192,7 @@ def analyze(subject, body):
             requests.append(original[:500])
     task = requests[0] if requests else None
     return dict(
-        version="rules-6",
+        version="rules-7",
         requests=requests,
         category=category,
         summary=" ".join(sentences[:2])[:350],

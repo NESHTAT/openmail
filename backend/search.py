@@ -39,6 +39,12 @@ class Filters(BaseModel, extra="forbid"):
     latest: bool = False
 
 
+class DocumentQuery(Filters):
+    """Chat-only attachment scope; the manual filter contract stays unchanged."""
+
+    context: str | None = None
+
+
 def money(number):
     return Decimal("".join(number.split()).replace(",", "."))
 
@@ -101,24 +107,40 @@ def parse(question, today):
     project = re.search(r'\bпроект[уае]?\s*[«"„]([^»"“]+)[»"“]', q)
     if project:
         q = q[: project.start()] + q[project.end() :]
-    plain = re.sub(r'[«"„][^»"“]+[»"“]', " ", q)
+    plain = re.sub(r'[«"„][^»"“]+[»"“]', lambda match: " " * len(match[0]), q)
     if waiting_days(plain) is not None:
         return None
     kind = next((key for key, pattern in KINDS.items() if pattern.search(plain)), None)
+    contextual = re.search(r"\b(?:в переписке|из переписки)\b", plain)
     if not kind:
-        if re.search(r"\bдокумент(?:ы|ов)?\b", q):
+        if re.search(r"\bдокумент(?:ы|ов)?\b", plain) or (
+            contextual and re.search(r"\b(?:вложения|файлы|вложение|файл)\b", plain)
+        ):
             kind = "file"
         elif re.search(r"\b(?:письма|письмо|писем)\b", plain):
             kind = "mail"
         else:
             return None
     start, end = period(plain, today)
-    filters = Filters(
+    scope = re.search(r"\bво вложениях\b", plain)
+    files_only = kind != "mail" and (contextual or scope)
+    query_type = DocumentQuery if files_only else Filters
+    filters = query_type(
         kind=kind,
         start=start,
         end=end,
         latest=bool(re.search(r"\bпоследн(?:ий|юю|ее)\b(?! месяц)", plain)),
     )
+    if contextual and isinstance(filters, DocumentQuery):
+        match = re.match(r'\s*[«"„]([^»"“]+)[»"“]', q[contextual.end() :])
+        filters.context = match[1].strip() if match else ""
+        if match:
+            q = q[: contextual.start()] + q[contextual.end() + match.end() :]
+    if scope and files_only:
+        # Do not let "от Иванова во вложениях" extend the sender filter.
+        unquoted = re.sub(r'[«"„][^»"“]+[»"“]', lambda match: " " * len(match[0]), q)
+        if marker := re.search(r"\bво вложениях\b", unquoted):
+            q = q[: marker.start()] + q[marker.end() :]
     sender = re.search(
         r'\bот\s+(?:[«"„]([^»"“]+)[»"“]|(.+?)(?= (?:за |с |по |на |больше|меньше|дороже|сегодня|вчера|от )|$))',
         q,
@@ -177,6 +199,47 @@ def excerpt(text, filters):
     return text[max(0, pos - 60) : pos + 130].strip()
 
 
+def thread_context(db, owner, account, needle, terms):
+    """Newest matching subject or body per nonempty thread in this mailbox."""
+    stmt = (
+        select(m.c.thread, m.c.id, m.c.subject, m.c.body)
+        .join(accounts)
+        .where(
+            accounts.c.owner == owner,
+            m.c.account == account,
+            visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]),
+            m.c.thread != "",
+        )
+        .order_by(m.c.received.desc(), m.c.id)
+        .execution_options(yield_per=25)
+    )
+    if terms:
+        stmt = stmt.add_columns(m.c.sender, m.c.recipients, m.c.files)
+    result = {}
+    for row in db.execute(stmt).mappings():
+        if not row["thread"].strip() or row["thread"] in result:
+            continue
+        if terms and not project_matches(row, terms):
+            continue
+        for text in (row["subject"], row["body"]):
+            folded = text.casefold()
+            pos = folded.find(needle)
+            if pos < 0:
+                continue
+            # Case folding can expand a character, e.g. ß -> ss.
+            if len(folded) != len(text):
+                offset = 0
+                for index, char in enumerate(text):
+                    offset += len(char.casefold())
+                    if offset > pos:
+                        pos = index
+                        break
+            start = max(0, pos - 40)
+            result[row["thread"]] = (row["id"], text[start : start + 240].strip())
+            break
+    return result
+
+
 def search(db, owner, account, filters, offset, minutes, project_name=None):
     tz = timezone(timedelta(minutes=minutes))
 
@@ -193,6 +256,16 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
             "contract": "Договоры",
         }[filters.kind]
     ]
+    contexts = None
+    files_only = isinstance(filters, DocumentQuery)
+    if files_only and filters.kind != "file":
+        labels.append("только вложения")
+    if files_only and filters.context is not None:
+        if not 1 <= len(filters.context) <= 200:
+            return empty(
+                "Укажите фразу из переписки в кавычках, например: Найди договоры в переписке «Орбита»."
+            )
+        labels.append(f"переписка «{filters.context}»")
     if filters.project is not None or project_name is not None:
         options = db.execute(
             select(projects)
@@ -214,6 +287,10 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         labels.append("проект «" + found[0].name + "»")
     if filters.start and filters.end and filters.start > filters.end:
         return empty("Начальная дата позже конечной.")
+    if files_only and filters.context:
+        contexts = thread_context(db, owner, account, filters.context, terms)
+        if not contexts:
+            return empty(" · ".join(labels) + "\nНет подходящих цепочек в загруженной почте.")
     stmt = (
         select(
             m.c.id,
@@ -222,7 +299,6 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
             m.c.sender,
             m.c.recipients,
             m.c.received,
-            m.c.body,
             m.c.files,
         )
         .join(accounts)
@@ -232,6 +308,12 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
             visible_folder.in_(["INBOX", "ARCHIVE", "SENT"]),
         )
     )
+    if contexts is not None:
+        stmt = stmt.add_columns(m.c.thread)
+    if not files_only or terms:
+        stmt = stmt.add_columns(m.c.body)
+    if files_only and db.dialect.name == "sqlite":
+        stmt = stmt.where(func.json_array_length(m.c.files) > 0)
     if filters.start:
         stmt = stmt.where(m.c.received >= datetime.combine(filters.start, time.min, tz).timestamp())
         labels.append(f"с {filters.start:%d.%m.%Y}")
@@ -244,7 +326,7 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         labels.append("от " + filters.sender)
     if filters.text:
         labels.append("«" + filters.text + "»")
-        if db.dialect.name == "sqlite" and filters.kind != "file":
+        if db.dialect.name == "sqlite" and filters.kind != "file" and not files_only:
             # SQLite lower() is ASCII-only. Preserve excerpt's Unicode and newline semantics.
             combined = m.c.subject + "\n" + m.c.body
             candidate = func.instr(func.om_fold(combined), filters.text.casefold()) > 0
@@ -263,7 +345,8 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         selected = [
             r
             for r in batch
-            if filters.sender.casefold() in r["sender"].casefold()
+            if (contexts is None or r["thread"] in contexts)
+            and filters.sender.casefold() in r["sender"].casefold()
             and (not terms or project_matches(r, terms))
         ]
         ids = [r["id"] for r in selected if r["files"]]
@@ -282,7 +365,7 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
             }
         for r in selected:
             sources = []
-            if filters.kind != "file":
+            if filters.kind != "file" and not files_only:
                 sources.append((None, r["subject"], r["body"]))
             if filters.kind != "mail":
                 sources.extend(
@@ -299,6 +382,10 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
                         else "Без даты"
                     )
                     peer = "Кому: " + r["recipients"] if r["folder"] == "SENT" else r["sender"]
+                    if contexts is not None:
+                        mid, evidence = contexts[r["thread"]]
+                        origin = "В этом письме" if mid == r["id"] else "В другом письме цепочки"
+                        snippet += f"\n{origin}: «{evidence}»"
                     hits.append(
                         dict(
                             id=r["id"],
@@ -318,6 +405,8 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
     if filters.latest:
         labels.append("последнее совпадение по дате письма")
     reply = " · ".join(labels) + f"\nНайдено: {total}."
+    if contexts and (filters.start or filters.end or filters.sender):
+        reply += " Даты и отправитель относятся к письму с файлом, контекст — ко всей цепочке."
     if filters.kind != "mail":
         reply += " Поиск внутри файлов — только по уже прочитанным вложениям."
     if filters.amount is not None:
