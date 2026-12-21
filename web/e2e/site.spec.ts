@@ -124,13 +124,19 @@ test("Сайт и интерактивный пример независимы �
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(origin);
   await expect(page).toHaveTitle(/OpenMail — Почта без суеты/);
+  const news = page.locator("#news");
+  await expect(news).toContainText("Сравни версии файла");
+  await expect(news.getByRole("link")).toHaveAttribute(
+    "href",
+    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.33",
+  );
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "для вашей почты",
   );
   await expect(
     page.locator('a[href="/login"],a[href="/register"],a[href="/app"]'),
   ).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "GitHub" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "GitHub", exact: true })).toHaveAttribute(
     "href",
     "https://github.com/NESHTAT/openmail",
   );

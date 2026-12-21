@@ -306,6 +306,31 @@ h2 span {
   background: var(--hatch);
   border-block: 1px solid var(--line);
 }
+#news {
+  padding: 22px var(--pad);
+  background: var(--wash);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+#news h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.035em;
+}
+#news p {
+  max-width: 68ch;
+  margin: 8px auto 12px;
+  color: var(--muted);
+}
+#news strong {
+  color: var(--ink);
+}
+#news a {
+  font-weight: 520;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#news,
 .formats,
 .cards,
 .intro {

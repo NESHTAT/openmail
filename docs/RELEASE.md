@@ -2,17 +2,19 @@
 
 Пиксель сопоставляет два последних письма одной цепочки с одинаковым именем файла. Каждое вложение нужно предварительно прочитать в OpenMail. Для сравнения не требуется внешняя модель.
 
+**Исправление alpha.33.** Если длинная строка сокращена, Пиксель показывает её исходную длину и предупреждает, что в пропущенном фрагменте тоже могут быть изменения.
+
 **Ограничения сравнения.** Это выдержки из извлечённого текста, а не полный список изменений документа. Номер редакции, оформление и изображения не проверяются. Перед подписанием сверьте оригиналы.
 
-[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.32/docs/GUIDE.md#умный-поиск)
+[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.33/docs/GUIDE.md#умный-поиск)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.32/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.32/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.32/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.33/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.33/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.33/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
@@ -29,4 +31,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.32) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.32/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.33) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.33/docs/QUALIFICATION.md)

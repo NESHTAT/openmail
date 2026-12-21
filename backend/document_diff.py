@@ -8,6 +8,7 @@ from datetime import date
 from .search import AMOUNT
 
 _DATE = re.compile(r"(?<!\d)(\d{2})\.(\d{2})\.(\d{4})(?!\d)")
+_LINE_LIMIT = 220
 
 
 def _values(pattern, text):
@@ -69,7 +70,7 @@ def _anchors(old, new):
 
 
 def _excerpt(line, other):
-    if len(line) <= 220:
+    if len(line) <= _LINE_LIMIT:
         return line
     # Centre on the first difference rather than hiding a changed middle clause.
     prefix = 0
@@ -89,7 +90,8 @@ def _quotes(label, lines, others):
             parts.append("…")
             break
         excerpt = _excerpt(text, others[i][1] if i < len(others) else "")
-        parts.append(f"Строка {number}: «{excerpt}»")
+        length = f" (символов: {len(text)})" if len(text) > _LINE_LIMIT else ""
+        parts.append(f"Строка {number}{length}: «{excerpt}»")
     return "\n".join(parts)
 
 
@@ -113,5 +115,7 @@ def compare_text(old: str, new: str) -> str:
         sections.append(_quotes("Было", removed_lines, added_lines))
     if added_lines:
         sections.append(_quotes("Стало", added_lines, removed_lines))
+    if any(len(text) > _LINE_LIMIT for _, text in removed_lines[:4] + added_lines[:4]):
+        sections.append("Длинные строки сокращены. В пропущенных фрагментах возможны изменения.")
     sections.append("Проверьте условия по оригиналам. Это не юридическая оценка.")
     return "\n".join(sections)
