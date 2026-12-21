@@ -7,7 +7,7 @@
 
 ### Вся почта в одной ленте
 
-**[Попробовать без установки](https://openmail.neshtat.ru/#example)** · **[Скачать alpha.32](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.32)** · [Первый запуск](#первый-запуск) · [Руководство](docs/GUIDE.md) · [Apache 2.0](LICENSE)
+**[Попробовать без установки](https://openmail.neshtat.ru/#example)** · **[Скачать alpha.33](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.33)** · [Первый запуск](#первый-запуск) · [Руководство](docs/GUIDE.md) · [Apache 2.0](LICENSE)
 
 </div>
 
@@ -24,12 +24,12 @@ OpenMail объединяет несколько ящиков на вашем к
 3. В письме о проекте «Орбита» введите ответ в поле «Черновик». Дождитесь пометки **«Сохранено»**. Откройте письмо снова — ответ останется в черновике.
 
 <details>
-<summary><b>Запустить alpha.32 из исходников</b></summary>
+<summary><b>Запустить alpha.33 из исходников</b></summary>
 
 Понадобятся Git, [uv](https://docs.astral.sh/uv/) и [Node.js 22](https://nodejs.org/). В пустой папке выполните:
 
 ```sh
-git clone --branch v0.1.0-alpha.32 --depth 1 https://github.com/NESHTAT/openmail.git
+git clone --branch v0.1.0-alpha.33 --depth 1 https://github.com/NESHTAT/openmail.git
 cd openmail
 npm --prefix web ci
 npm --prefix web run build

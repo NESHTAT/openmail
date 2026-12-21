@@ -7,6 +7,13 @@ from backend.document_diff import compare_text
 from backend.search import parse
 
 
+def test_compare_text_flags_identical_excerpts_of_different_lengths():
+    diff = compare_text("а" * 300, "а" * 301)
+    assert "символов: 300" in diff and "символов: 301" in diff
+    assert "В пропущенных фрагментах возможны изменения" in diff
+    assert "сокращены" not in compare_text("а" * 220, "б" * 220)
+
+
 def test_compare_text_handles_repeats_and_long_clauses():
     assert "совпадает" in compare_text("А\r\nБ", "А\nБ")
     assert "порядок" in compare_text("А\nБ", "Б\nА")
