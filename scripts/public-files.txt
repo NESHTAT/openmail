@@ -30,6 +30,8 @@ backend/preview.py
 backend/connector.py
 backend/db.py
 backend/deadlines.py
+backend/comparison.py
+backend/document_diff.py
 backend/demo-scan.jpg
 backend/documents.py
 backend/followups.py

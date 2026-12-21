@@ -24,6 +24,7 @@ from .auth import cipher, now, router, throttle, user, verify
 from .auth import key as profile_key
 from .calendar import calendar_rows
 from .calendar import router as calendar_router
+from .comparison import comparison_report
 from .compose import router as compose_router
 from .connector import (
     PROVIDERS,
@@ -566,6 +567,9 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
             }
         if b.filters is not None:
             return search(c, u.id, id, b.filters, b.offset, b.timezone_minutes)
+        comparison = comparison_report(c, u.id, id, b.question, b.timezone_minutes)
+        if comparison is not None:
+            return comparison
         today = datetime.now(timezone(timedelta(minutes=b.timezone_minutes))).date()
         if parsed := parse(b.question, today):
             filters, name = parsed

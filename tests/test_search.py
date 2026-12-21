@@ -3,7 +3,132 @@ from datetime import date, datetime
 from sqlalchemy import update
 
 from backend.db import documents, engine, messages
+from backend.document_diff import compare_text
 from backend.search import parse
+
+
+def test_compare_text_handles_repeats_and_long_clauses():
+    assert "совпадает" in compare_text("А\r\nБ", "А\nБ")
+    assert "порядок" in compare_text("А\nБ", "Б\nА")
+    assert "10 ₽ ×2" in compare_text("10 ₽\n10 ₽\n10 ₽", "10 ₽")
+    assert "Даты —" not in compare_text("До 31.02.2025", "Без даты")
+    assert "Суммы —" not in compare_text("-50 000 ₽", "−1 200 300 ₽")
+    for size in (220, 221, 1000, 40000):
+        prefix = "а" * (size // 2)
+        suffix = "б" * (size - len(prefix) - len("разрешено"))
+        diff = compare_text(prefix + "разрешено" + suffix, prefix + "запрещено" + suffix)
+        assert "разрешено" in diff and "запрещено" in diff and len(diff) < 800
+    assert len(compare_text("1 ₽\n" * 10000, "2 ₽\n" * 10000)) < 800
+
+
+def test_compare_versions_locally(register, monkeypatch):
+    create, _ = register
+    c, other = create(), create("another@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    foreign = other.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/agent/" + box
+    current, previous, oldest = c.get("/api/mail/" + box).json()
+    query = "Сравни версии файла «Договор.pdf»"
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Comparison must not contact a model or retrieve files")
+
+    monkeypatch.setattr("backend.main.converse", unexpected)
+    monkeypatch.setattr("backend.attachments.mailbox", unexpected)
+
+    def ask(question=query):
+        res = c.post(
+            path,
+            json=dict(
+                question=question,
+                current=current["id"],
+                ai=dict(base="https://fixture.invalid", model="test", consent=True),
+                timezone_minutes=180,
+            ),
+        )
+        assert res.is_success and res.json()["localReport"]
+        return res.json()
+
+    def index(db, row, text):
+        db.execute(
+            documents.insert().values(
+                message=row["id"], part=1, text=text, version="1", sha256="test"
+            )
+        )
+
+    files = ["Приложение.txt", "договор.PDF"]
+    with engine.begin() as db:
+        db.execute(
+            update(messages)
+            .where(messages.c.account == foreign)
+            .values(thread="other", files=files)
+        )
+        for i, row in enumerate([current, previous, oldest]):
+            db.execute(
+                update(messages)
+                .where(messages.c.id == row["id"])
+                .values(
+                    subject="Орбита" if i == 1 else "Документы",
+                    body="Вложение",
+                    thread="versions",
+                    files=files,
+                    folder=["SENT", "ARCHIVE", "INBOX"][i],
+                    received=1735689600 - 86400 * i,
+                )
+            )
+        index(db, current, "Сумма 60 000 ₽\nДо 15.01.2025\nС доставкой")
+        index(db, oldest, "Старая копия 1 ₽")
+    assert other.post(path, json={"question": query}).status_code == 404
+    assert not ask("Сравни версии файла")["sources"]
+    incomplete = ask()
+    assert "прочитайте" in incomplete["reply"] and "60 000" not in incomplete["reply"]
+    assert [s["id"] for s in incomplete["sources"]] == [current["id"], previous["id"]]
+    with engine.begin() as db:
+        index(db, previous, "Сумма 50 000 ₽\nДо 10.01.2025\nСамовывоз")
+    report = ask()
+    assert all(s["part"] == 1 for s in report["sources"])
+    assert "01.01.2025 03:00" in report["sources"][0]["label"]
+    for text in ["60 000 ₽", "50 000 ₽", "15.01.2025", "10.01.2025", "С доставкой", "Самовывоз"]:
+        assert text in report["reply"]
+    assert "Старая копия" not in report["reply"]
+    with engine.begin() as db:
+        db.execute(
+            update(messages)
+            .where(messages.c.id == oldest["id"])
+            .values(received=1735689600 - 86400)
+        )
+    assert not ask()["sources"]
+    with engine.begin() as db:
+        db.execute(
+            update(messages)
+            .where(messages.c.id == oldest["id"])
+            .values(thread="other", subject="Орбита")
+        )
+    assert "нескольких цепочках" in ask()["reply"]
+    assert not ask(query + " в переписке „ОРБИТА“")["sources"]
+    with engine.begin() as db:
+        db.execute(
+            update(messages).where(messages.c.id == oldest["id"]).values(subject="Другой проект")
+        )
+    assert ask(query + " в переписке „ОРБИТА“") == report
+    with engine.begin() as db:
+        db.execute(update(messages).where(messages.c.id == oldest["id"]).values(folder="JUNK"))
+    assert ask() == report
+    with engine.begin() as db:
+        db.execute(
+            update(documents)
+            .where(documents.c.message.in_([current["id"], previous["id"]]))
+            .values(text="Заголовок\n[сокращено]")
+        )
+    assert "неполный" in ask()["reply"]
+    for changes in [dict(received=1735689600), dict(thread=""), dict(files=files + files)]:
+        with engine.begin() as db:
+            db.execute(
+                update(messages)
+                .where(messages.c.id == previous["id"])
+                .values(dict(thread="versions", received=1735689600 - 86400, files=files) | changes)
+            )
+        assert not ask()["sources"]
 
 
 def test_document_context_search(register, monkeypatch):
