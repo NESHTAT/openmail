@@ -24,14 +24,27 @@ func checkPanel(_ app: OpenMail) async {
   }
   func expectPage(_ test: String) async throws {
     log(test)
-    try await run(
-      """
-      for (let i=0; i<100; i++) {
-        if (\(test)) return true;
-        await new Promise(resolve=>setTimeout(resolve,100));
+    // Keep retries on the native clock: WebKit can throttle page timers.
+    for _ in 0..<100 {
+      do {
+        try await run("return Boolean(\(test));")
+        return
+      } catch CheckError.page("condition") {
+        try await Task.sleep(for: .milliseconds(100))
       }
-      return false;
-      """)
+    }
+    throw CheckError.page(test)
+  }
+  func expectVisibleWindow() async throws {
+    guard app.window.isVisible else { throw CheckError.page("window not open") }
+    if app.window.occlusionState.contains(.visible) { return }
+    log("Waiting for the test window to be visible on an unlocked display")
+    app.show()
+    for _ in 0..<200 {
+      if app.window.occlusionState.contains(.visible) { return }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    throw CheckError.page("test window occluded; unlock the Mac and keep the window visible")
   }
   do {
     for _ in 0..<100 {
@@ -53,8 +66,26 @@ func checkPanel(_ app: OpenMail) async {
     }
     guard app.ready, app.web.url?.path == "/login" else { throw CheckError.page("login") }
     log("login")
-    try await expectPage(
-      "getComputedStyle(document.querySelector('#launch')).visibility === 'hidden'")
+    try await expectPage("document.querySelector('#root:not(:empty)') !== null")
+    // An occluded WebKit page can pause CSS transitions even after React has rendered.
+    try await expectVisibleWindow()
+    do {
+      try await expectPage(
+        "getComputedStyle(document.querySelector('#launch')).visibility === 'hidden'")
+    } catch {
+      log("Window visible to compositor: \(app.window.occlusionState.contains(.visible))")
+      let state = try await app.web.evaluateJavaScript(
+        """
+        (() => {
+          const launch = document.querySelector('#launch');
+          const style = getComputedStyle(launch);
+          return [document.visibilityState, launch.matches('#root:not(:empty) ~ #launch'),
+            style.visibility, style.opacity, launch.getAnimations().length].join(' ');
+        })()
+        """)
+      log("Page, launch selector, visibility, opacity, animations: \(state)")
+      throw error
+    }
     try await run(
       """
       const post=async(path,data)=>{
@@ -64,11 +95,17 @@ func checkPanel(_ app: OpenMail) async {
       };
       await post('auth',{action:'register',email:'panel@example.org',password:crypto.randomUUID()});
       await post('accounts',{demo:true});
+      window.panelBeforeReload = true;
       return true;
       """)
-    app.web.reload()
-    try await Task.sleep(for: .milliseconds(600))
-    try await expectPage("window.openMailPanel?.('',true)?.recent.length > 0")
+    guard app.web.reload() != nil else { throw CheckError.page("reload not started") }
+    for _ in 0..<100 {
+      if !app.web.isLoading { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    guard !app.web.isLoading else { throw CheckError.page("reload timeout") }
+    try await expectPage(
+      "window.panelBeforeReload === undefined && document.readyState === 'complete' && window.openMailPanel?.('',true)?.recent.length > 0")
     try await run(
       """
       window.addEventListener('openmail-resume', () => { window.wakeReceived = true }, {once:true});
@@ -154,7 +191,7 @@ func checkPanel(_ app: OpenMail) async {
     }
     app.select("compose")
     try await expectPage("document.querySelector('dialog.composer[open]')")
-    guard app.window.isVisible else { throw CheckError.page("reopen") }
+    try await expectVisibleWindow()
     log("WebKit, demo, private summary, Menu Bar, background, Today and composer OK")
     try await run(
       """

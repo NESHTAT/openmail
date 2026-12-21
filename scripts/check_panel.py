@@ -43,11 +43,11 @@ with tempfile.TemporaryDirectory() as temp:
     )
     subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True)
     env = dict(os.environ, HOME=temp, IMAP_HOSTS="", OTP_SMTP_HOST="", CFFIXED_USER_HOME=temp)
-    subprocess.run([bundle / "Contents/MacOS/OpenMail"], env=env, check=True, timeout=75)
+    # Allow for engine startup, navigation and the bounded UI waits in PanelCheck.swift.
+    subprocess.run([bundle / "Contents/MacOS/OpenMail"], env=env, check=True, timeout=180)
     database = profile / "Library/Application Support/OpenMail/mail.sqlite"
-    assert database.is_file()
-    with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT json_extract(content, '$.html') FROM letters").fetchall() == [
-            ("Проверка выхода",)
-        ]
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        drafts = db.execute("SELECT json_extract(content, '$.html') FROM letters").fetchall()
+        if drafts != [("Проверка выхода",)]:
+            raise RuntimeError("Unexpected composer contents after immediate quit")
     print("WebKit: composer saved on immediate quit")
