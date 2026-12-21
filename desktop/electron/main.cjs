@@ -11,6 +11,8 @@ const path = require("node:path");
 const readline = require("node:readline");
 
 const check = process.argv.includes("--check-window");
+const checkPassword = check && process.env.OPENMAIL_CHECK_PASSWORD;
+if (check) delete process.env.OPENMAIL_CHECK_PASSWORD;
 const origin = `http://localhost:${check ? 18188 : 18082}`;
 let window, engine, timeout;
 let closing = false;
@@ -85,6 +87,12 @@ async function openWindow() {
       approved = true;
       window.close();
       return;
+    }
+    if (check) {
+      console.error(
+        "Window check: draft flush did not confirm the editor write",
+      );
+      return fail();
     }
     const { response } = await dialog.showMessageBox(window, {
       type: "warning",
@@ -181,9 +189,8 @@ async function openWindow() {
 
 async function loadMail() {
   const contents = window.webContents;
-  await window.loadURL(origin + "/", {
-    userAgent: contents.getUserAgent() + " OpenMailDesktop/1",
-  });
+  const userAgent = contents.getUserAgent() + " OpenMailDesktop/1";
+  await window.loadURL(origin + "/", { userAgent });
   if (check) {
     const ok = await contents.executeJavaScript(`(async () => {
       for (let i=0; i<100; i++) {
@@ -201,6 +208,26 @@ async function loadMail() {
     powerMonitor.emit("resume");
     if (!(await contents.executeJavaScript("window.wakeReceived === true")))
       return fail();
+    if (checkPassword) {
+      // Authenticate the temporary demo profile without embedding credentials in page scripts.
+      const response = await contents.session.fetch(origin + "/api/auth", {
+        method: "POST",
+        credentials: "include",
+        redirect: "error",
+        headers: { "Content-Type": "application/json", "X-OpenMail": "1" },
+        body: JSON.stringify({
+          action: "login",
+          email: "fixture@example.org",
+          password: checkPassword,
+        }),
+      });
+      if (!response.ok) {
+        console.error("Window check: demo login failed", response.status);
+        return fail();
+      }
+      await window.loadURL(origin + "/app", { userAgent });
+      if (new URL(contents.getURL()).origin !== origin) return fail();
+    }
     await contents.executeJavaScript(`
       const flush = window.openMailFlushDrafts;
       let dirty = true;
@@ -208,12 +235,47 @@ async function loadMail() {
         if (dirty) event.preventDefault();
       });
       window.openMailFlushDrafts = async () => {
+        // The real writer must start a POST during flush, not via a later autosave timer.
+        let started = false;
+        const request = window.fetch;
+        window.fetch = (url, options) => {
+          if (String(url).startsWith("/api/message/") && options?.method === "POST"
+              && JSON.parse(options.body).draft === "Проверка выхода Electron") started = true;
+          return request.call(window, url, options);
+        };
+        let pending;
+        try {
+          pending = flush();
+        } finally {
+          window.fetch = request;
+        }
+        dirty = !(await pending) || (${Boolean(checkPassword)} && !started);
         await new Promise(resolve => setTimeout(resolve, 100));
-        dirty = !(await flush());
         return !dirty;
       };
       true;
     `);
+    if (checkPassword) {
+      const edited = await contents.executeJavaScript(`(async () => {
+        for (let i = 0; i < 100; i++) {
+          const draft = document.querySelector('textarea[aria-label="Черновик"]');
+          if (draft?.value === "Проверка восстановления") {
+            const setter = Object.getOwnPropertyDescriptor(
+              HTMLTextAreaElement.prototype, "value"
+            ).set;
+            setter.call(draft, "Проверка выхода Electron");
+            draft.dispatchEvent(new Event("input", { bubbles: true }));
+            return true;
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        return false;
+      })()`);
+      if (!edited) {
+        console.error("Window check: restored draft not found in editor");
+        return fail();
+      }
+    }
     return window.close();
   }
   clearTimeout(timeout);
