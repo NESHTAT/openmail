@@ -31,7 +31,7 @@ PROMISE = re.compile(
 UNCERTAIN = re.compile(
     r"\b(?:не|если|возможно|наверное|постараюсь|попробую|может быть|вряд ли|"
     r"надеюсь|надеемся|скорее всего|вероятно|думаю|думаем|полагаю|попробовать|"
-    r"постараться|сомневаюсь|пожалуй|наверно|"
+    r"постараться|сомневаюсь|пожалуй|наверно|при удаче|"
     r"if|not|maybe|won['’]t|hope|hopefully|perhaps|probably|possibly|"
     r"i think|we think|might|try to)\b|^может\s*,|[?«»“”\"]",
     re.I,
@@ -47,9 +47,22 @@ SEND = re.compile(
     r"(?:(?:я )?(?:пришлю|отправлю|вышлю)|(?:мы )?(?:пришл[её]м|отправим)) (?P<ru>.+)"
     r"|(?:i|we)(?: will|['’]ll) send (?P<en>.+)"
 )
-SEND_DAY = re.compile(
-    r" (?:сегодня|завтра|today|tomorrow|во? (?:понедельник|вторник|среду|четверг|"
-    r"пятницу|субботу|воскресенье)|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))$"
+RU_DAYS = {
+    "понедельника": "понедельник",
+    "вторника": "вторник",
+    "среды": "среду",
+    "четверга": "четверг",
+    "пятницы": "пятницу",
+    "субботы": "субботу",
+    "воскресенья": "воскресенье",
+}
+RU_DAY = "|".join(RU_DAYS.values())
+EN_DAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+SEND_DAY = re.compile(rf" (?:сегодня|завтра|today|tomorrow|во? ({RU_DAY})|on ({EN_DAY}))$")
+RESCHEDULE = (
+    ("ru", re.compile(rf"(.+) не во? (?P<old>{RU_DAY}), а во? (?P<new>{RU_DAY})")),
+    ("ru", re.compile(rf"(.+) во? (?P<new>{RU_DAY}) вместо (?P<old>{'|'.join(RU_DAYS)})")),
+    ("en", re.compile(rf"(.+) on (?P<new>{EN_DAY}) instead of (?P<old>{EN_DAY})")),
 )
 SEND_STATUS = re.compile(
     r"(?P<before>.+?) (?:я )?уже (?:отправил|прислал|выслал)а?"
@@ -99,15 +112,53 @@ def _send_object(pattern, original, sentence):
     return None
 
 
+def _reschedule(original, sentence):
+    if original != sentence or not re.search(r"\b(?:не|вместо|instead)\b", sentence, re.I):
+        return None
+    text = " ".join(sentence.casefold().split()).removesuffix(".").removesuffix("!")
+    for language, pattern in RESCHEDULE:
+        match = pattern.fullmatch(text)
+        if not match:
+            continue
+        base = match[1]
+        send = SEND.fullmatch(base)
+        if not send or send.lastgroup != language or UNCERTAIN.search(base):
+            return None
+        delivery = _send_object(SEND, base, base)
+        old = RU_DAYS.get(match["old"], match["old"])
+        if delivery and delivery[1] == send[language] and old != match["new"]:
+            return delivery, old, match["new"]
+    return None
+
+
+def _promised_day(quote):
+    # A previous change may itself be superseded by a later one.
+    if change := _reschedule(quote, quote):
+        return change[2]
+    text = " ".join(quote.casefold().split()).removesuffix(".").removesuffix("!")
+    match = SEND_DAY.search(text)
+    return (match[1] or match[2]) if match else None
+
+
 def outgoing(body):
     promises, question, _, _ = _outgoing(body)
     return list(promises), question
 
 
+def _unique_promise(promises, delivery, old_day):
+    matches = [
+        quote
+        for quote, key in promises.items()
+        if key == delivery and (old_day is None or _promised_day(quote) == old_day)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _outgoing(body):
     promises = {}
     deliveries = set()
-    statuses = set()
+    # None resolves any date; a reschedule supersedes only the specified old weekday.
+    statuses = {}
     question = ""
     for original, sentence in request_sentences(body):
         if len(original) > 1000:
@@ -123,13 +174,21 @@ def _outgoing(body):
             or indirect_request(sentence)
         ):
             question = original
-        closed = _send_object(SEND_STATUS, original, sentence)
+        change = _reschedule(original, sentence)
+        closed = change[0] if change else _send_object(SEND_STATUS, original, sentence)
         if closed:
-            if closed not in deliveries:
-                statuses.add(closed)
-            # One status cannot resolve multiple deliveries with different deadlines.
-            elif list(promises.values()).count(closed) == 1:
-                promises = {quote: key for quote, key in promises.items() if key != closed}
+            old_day = change[1] if change else None
+            if closed in deliveries:
+                if quote := _unique_promise(promises, closed, old_day):
+                    del promises[quote]
+            elif not change or len(promises) < 8:
+                # Never hide a previous promise when the new quote exceeds the display limit.
+                statuses.setdefault(closed, old_day)
+        if change:
+            deliveries.add(closed)
+            if len(promises) < 8:
+                promises[original] = closed
+            continue
         if PROMISE.search(sentence) and not UNCERTAIN.search(sentence) and original not in promises:
             delivery = _send_object(SEND, original, sentence)
             if delivery:
@@ -223,17 +282,20 @@ def _match_deliveries(row, promises, deliveries, statuses, history):
         history.newer.pop(scope, None)
     # Consume even on ambiguity or local closure: never skip over a nearer promise.
     for delivery in deliveries:
+        repeated = (scope, delivery) in history.same_time
         history.same_time.add((scope, delivery))
-        stamp = history.newer.get(scope, {}).pop(delivery, None)
+        event = history.newer.get(scope, {}).pop(delivery, None)
         history.pending.pop((scope, delivery), None)
-        if stamp is not None and stamp > when:
-            matches = [q for q, key in promises.items() if key == delivery]
-            if len(matches) == 1:
-                history.pending[scope, delivery] = (row["analysis"], matches[0])
+        if event and event[0] > when:
+            if quote := _unique_promise(promises, delivery, event[1]):
+                history.pending[scope, delivery] = (row["analysis"], quote)
+        # A change is both a new promise and a reference to the previous weekday.
+        if statuses.get(delivery) and not repeated and not (event and event[0] == when):
+            history.newer.setdefault(scope, {})[delivery] = (when, statuses[delivery])
     # Never carry a status past a competing promise with the same timestamp.
     for delivery in statuses:
         if (scope, delivery) not in history.same_time:
-            history.newer.setdefault(scope, {})[delivery] = when
+            history.newer.setdefault(scope, {})[delivery] = (when, None)
 
 
 def annotate(rows, recorded, latest, contacts, history):

@@ -177,6 +177,127 @@ def test_promise_status_preserves_confirmed_memory_and_other_messages(register, 
     assert client.get(memory).json() == before
 
 
+@pytest.mark.parametrize(
+    "first,revision",
+    [
+        ("Пришлю договор в среду.", "Пришлю договор не в среду, а в пятницу."),
+        ("Пришлю договор в среду.", "Пришлю договор в пятницу вместо среды."),
+        ("Мы отправим акт во вторник.", "Мы отправим акт в четверг вместо вторника."),
+        (
+            "I will send the draft on Wednesday.",
+            "I'll send the draft on Friday instead of Wednesday.",
+        ),
+    ],
+)
+def test_explicit_reschedule_keeps_only_the_verbatim_revision(first, revision):
+    assert outgoing(first + "\n" + revision) == ([revision], "")
+    rows = [sent_row(2, revision), sent_row(1, first)]
+    list(annotate_batches([rows[:1], rows[1:]], []))
+    assert [r["analysis"]["promises"] for r in rows] == [[revision], []]
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        "Пришлю договор в пятницу вместо четверга.",
+        "Пришлю акт в пятницу вместо среды.",
+        "Пришлю договор в пятницу.",
+        "Пришлю договор в пятницу вместо среды?",
+        "Возможно, пришлю договор в пятницу вместо среды.",
+        "«Пришлю договор в пятницу вместо среды.»",
+        "Мы отправим договор в пятницу вместо среды.",
+        "Пришлю договор в среду вместо среды.",
+    ],
+)
+def test_unclear_reschedule_preserves_original(update):
+    first = "Пришлю договор в среду."
+    rows = [sent_row(2, update), sent_row(1, first)]
+    next(annotate_batches([rows], []))
+    assert rows[-1]["analysis"]["promises"] == [first]
+    assert first in outgoing(first + "\n" + update)[0]
+
+
+def test_reschedule_chain_and_later_delivery():
+    first = "Пришлю договор в среду."
+    second = "Пришлю договор в пятницу вместо среды."
+    third = "Пришлю договор не в пятницу, а в субботу."
+    for done in [False, True]:
+        phrases = [first, second, third] + (["Договор уже отправил."] if done else [])
+        rows = [sent_row(i, s) for i, s in enumerate(phrases, 1)][::-1]
+        list(annotate_batches([[row] for row in rows], []))
+        expected = [] if done else [third]
+        assert [p for row in rows for p in row["analysis"]["promises"]] == expected
+        assert outgoing("\n".join(phrases))[0] == expected
+
+
+def test_reschedule_selects_only_the_named_day():
+    first = "Пришлю договор в среду."
+    second = "Пришлю договор в четверг."
+    update = "Пришлю договор в пятницу вместо четверга."
+    assert outgoing(" ".join([first, second, update]))[0] == [first, update]
+    rows = [sent_row(2, update), sent_row(1, first + " " + second)]
+    next(annotate_batches([rows], []))
+    assert rows[1]["analysis"]["promises"] == [first]
+
+
+def test_hidden_or_tentative_reschedule_cannot_replace_visible_promise():
+    first = "Пришлю договор в среду."
+    revision = "Пришлю договор в пятницу вместо среды."
+    other = [f"Пришлю документ {n}." for n in range(8)]
+    rows = [sent_row(2, " ".join(other + [revision])), sent_row(1, first)]
+    next(annotate_batches([rows], []))
+    assert rows[0]["analysis"]["promises"] == other
+    assert rows[1]["analysis"]["promises"] == [first]
+    assert outgoing(f"{first} При удаче пришлю договор в пятницу вместо среды.")[0] == [first]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_conflicting_reschedules_do_not_replace_original(reverse):
+    pair = [
+        sent_row(2, "Пришлю договор в пятницу вместо среды."),
+        sent_row(2, "Пришлю договор в субботу вместо среды.", id="conflict"),
+    ]
+    if reverse:
+        pair.reverse()
+    rows = pair + [sent_row(1, "Пришлю договор в среду.")]
+    list(annotate_batches([[row] for row in rows], []))
+    assert all(r["analysis"]["promises"] == [r["body"]] for r in rows)
+
+
+def test_reschedule_does_not_move_confirmed_deadline(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    first = "Пришлю договор в среду."
+    revision = "Пришлю договор не в среду, а в пятницу."
+    now = int(datetime.now(UTC).timestamp())
+
+    def save(uid, text):
+        row = sent_row(now - 3 + uid, text)
+        for key in ("analysis", "folder", "id"):
+            del row[key]
+        item = record(box, "reschedule", uid, True, dict(**row, files=[]), "SENT")
+        with engine.begin() as db:
+            db.execute(messages.insert().values(**item))
+        return item["id"]
+
+    def sources():
+        return c.post("/api/agent/" + box, json={"question": "Что я обещал?"}).json()["sources"]
+
+    mid = save(1, first)
+    assert first in sources()[0]["text"]
+    ref = c.post(
+        "/api/memory/confirm/" + mid,
+        json=dict(confirmed=True, kind="mine", note="Договор", quote=first, due="2026-12-23"),
+    )
+    assert ref.is_success
+    before = c.get("/api/memory/" + box).json()
+    revised = save(2, revision)
+    cards = sources()
+    assert len(cards) == 2 and ref.json() in [s["key"] for s in cards]
+    assert any(s["id"] == revised and revision in s["text"] for s in cards)
+    assert c.get("/api/memory/" + box).json() == before
+
+
 def sent_row(when, body, **changes):
     return {
         "id": str(when),
