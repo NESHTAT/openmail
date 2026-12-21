@@ -2,13 +2,14 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from email.utils import getaddresses
 from functools import lru_cache
 
 from sqlalchemy import case, select
 
 from .db import accounts, messages, visible_folder
+from .deadlines import promise_date, split_deadline
 from .intelligence import (
     AUTO,
     DIRECT,
@@ -91,7 +92,10 @@ def _send_object(pattern, original, sentence):
         return None
     text = " ".join(sentence.casefold().split()).removesuffix(".").removesuffix("!")
     if pattern is SEND:
-        text = re.sub(r"^(?:сегодня|завтра|today|tomorrow) ", "", text)
+        if parsed := split_deadline(text):
+            text = parsed[0]
+        else:
+            text = re.sub(r"^(?:today|tomorrow) ", "", text)
     match = pattern.fullmatch(text)
     if not match:
         return None
@@ -373,16 +377,20 @@ def scan(db, owner, account, *, period=None, search_body=False):
     return next(annotate_batches([rows], notes)), notes
 
 
-def inferred_cards(rows):
+def inferred_cards(rows, tz=UTC):
     cards = []
     for row in rows:
         for i, quote in enumerate(row["analysis"].get("promises", [])):
+            due = promise_date(quote, row["received"], tz)
+            label = "Возможное обещание · проверьте"
+            if due:
+                label += f" срок: {due:%d.%m.%Y}"
             cards.append(
                 dict(
                     id=row["id"],
                     key=f"possible:{row['id']}:{i}",
                     subject=row["subject"],
-                    label="Возможное обещание · проверьте",
+                    label=label,
                     text=f"Кому: {row['recipients']}\n«{quote}»",
                 )
             )
@@ -434,7 +442,7 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days
                 re.I,
             )
         ]
-    possible = inferred_cards(rows)
+    possible = inferred_cards(rows, now.tzinfo) if mode in ("daily", "promises") else []
     active = [n for n in notes if n.kind == "mine" and n.state == "active"]
     deadlines = [n for n in active if n.due and n.due <= day]
     hint = sent_hint(db, owner, account)

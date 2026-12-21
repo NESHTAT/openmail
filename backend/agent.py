@@ -39,7 +39,7 @@ def suggested_reply(row):
     return f"{greeting}! {body}"
 
 
-def weekly_review(db, owner, account, offset):
+def weekly_review(db, owner, account, offset, minutes=0):
     now = datetime.now(UTC)
     today = now.date().isoformat()
     start = int((now - timedelta(days=7)).timestamp())
@@ -111,7 +111,7 @@ def weekly_review(db, owner, account, offset):
         )
     rows, _ = scan(db, owner, account)
     sent = [r for r in rows if r["folder"] == "SENT" and start <= (r["received"] or 0) <= end]
-    candidates = inferred_cards(sent)
+    candidates = inferred_cards(sent, timezone(timedelta(minutes=minutes)))
     cards.extend(candidates)
     reply = (
         f"За 7 дней проверено писем: {scanned} входящих, {len(sent)} отправленных.\n"
@@ -371,7 +371,7 @@ def review_result(db, owner, account, rows, notes, now, offset, heading, scope, 
                 **proposal,
             )
         )
-    possible = inferred_cards([r for r in rows if r["folder"] == "SENT"])
+    possible = inferred_cards([r for r in rows if r["folder"] == "SENT"], now.tzinfo)
     cards.extend(possible)
     summary = [
         heading,
@@ -464,7 +464,7 @@ def mailbox_report(db, owner, account, question, offset, timezone_minutes):
     if re.search(r"недел|(?:7|семь) дней", q) and re.search(
         r"разбор|разбери|обещан|обещал|обязательств|просроч|подготовь ответ|черновик", q
     ):
-        return weekly_review(db, owner, account, offset)
+        return weekly_review(db, owner, account, offset, timezone_minutes)
     if re.search(
         r"сводк|дайджест|итоги дня|что (?:нового )?сегодня|daily digest", q
     ) and not re.search(r"недел|7 дней", q):

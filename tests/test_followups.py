@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from backend.db import accounts, engine, messages
-from backend.followups import annotate_batches, outgoing
+from backend.followups import annotate_batches, inferred_cards, outgoing
 from backend.intelligence import analyze
 from backend.worker import record
 
@@ -505,6 +505,113 @@ def test_thread_status_isolated_between_mailboxes(register):
         assert len(answer.json()["sources"]) == count
         rows = c.get("/api/mail/" + box).json()
         assert sum(len(r["analysis"].get("promises", [])) for r in rows) == count
+
+
+@pytest.mark.parametrize(
+    "phrase,expected",
+    [
+        ("сегодня", "30.12.2024"),
+        ("завтра", "31.12.2024"),
+        ("послезавтра", "01.01.2025"),
+        ("через три дня", "02.01.2025"),
+        ("через 1 день", "31.12.2024"),
+        ("через 7 дней", "06.01.2025"),
+        ("через 365 дней", "30.12.2025"),
+        ("до конца недели", "05.01.2025"),
+        ("к следующему понедельнику", "06.01.2025"),
+        ("к 29.02.2028", "29.02.2028"),
+        ("до 31.12.2024", "31.12.2024"),
+        ("до 29.02.2025", None),
+        ("от 31.12.2024", None),
+        ("через 0 дней", None),
+        ("через 01 день", None),
+        ("через 366 дней", None),
+        ("завтра или через три дня", None),
+        ("до 31.12.2024 или 01.01.2025", None),
+        ("«Завтра»", None),
+        ("в пятницу вместо среды", None),
+    ],
+)
+def test_inferred_promise_date(phrase, expected):
+    quote = f"Пришлю договор {phrase}."
+    row = sent_row(int(datetime(2024, 12, 30, tzinfo=UTC).timestamp()), quote)
+    row["analysis"]["promises"] = [quote]
+    card = inferred_cards([row])[0]
+    assert card["text"].endswith(f"«{quote}»")
+    if expected:
+        assert expected in card["label"]
+    else:
+        assert card["label"] == "Возможное обещание · проверьте"
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Сегодня получил документы, пришлю договор на следующей неделе.",
+        "Сегодня получил документы и пришлю договор в течение пяти дней.",
+        "Пришлю договор № 31.12.2024.",
+        "Пришлю отчёт за период 01.01.2025.",
+        "Пришлю договор через три дня с момента оплаты.",
+        "Пришлю договор 01.01.2025.02.",
+        "Пришлю договор через 3 день.",
+        "Пришлю договор до 15 января, завтра согласуем.",
+    ],
+)
+def test_promise_date_rejects_unrelated_terms(quote):
+    row = sent_row(1735516800, quote)
+    next(annotate_batches([[row]], []))
+    assert inferred_cards([row])[0]["label"] == "Возможное обещание · проверьте"
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Пришлю договор через два дня.",
+        "К следующему понедельнику пришлю договор.",
+        "Пришлю договор до конца недели.",
+        "Пришлю договор до 31.12.2024.",
+        "Пришлю договор послезавтра.",
+    ],
+)
+def test_promise_date_does_not_prevent_delivery_match(quote):
+    status = "Уже отправил договор."
+    rows = [sent_row(1735516801, status), sent_row(1735516800, quote)]
+    assert outgoing(quote)[0] == [quote]
+    assert outgoing(quote + " " + status)[0] == []
+    list(annotate_batches([[r] for r in rows], []))
+    assert inferred_cards(rows) == []
+
+
+def test_promise_date_sunday_and_missing_timestamp():
+    quote = "Пришлю договор до конца недели."
+    row = sent_row(int(datetime(2025, 1, 5, tzinfo=UTC).timestamp()), quote)
+    row["analysis"]["promises"] = [quote]
+    assert "05.01.2025" in inferred_cards([row])[0]["label"]
+    for stamp in (None, 0, -1, 10**30):
+        row["received"] = stamp
+        assert inferred_cards([row])[0]["label"] == "Возможное обещание · проверьте"
+
+
+def test_promise_date_uses_mail_timestamp_and_requested_offset(register):
+    client = register[0]()
+    box = client.post("/api/accounts", json={"demo": True}).json()
+    quote = "Пришлю договор через три дня."
+    stamp = int(datetime(2024, 2, 26, 23, 30, tzinfo=UTC).timestamp())
+    row = sent_row(stamp, quote)
+    for key in ("analysis", "folder", "id"):
+        del row[key]
+    item = record(box, "dates", 1, True, dict(**row, files=[]), "SENT")
+    with engine.begin() as db:
+        db.execute(messages.insert().values(**item))
+    for minutes, expected in [(0, "29.02.2024"), (180, "01.03.2024"), (-720, "29.02.2024")]:
+        for question in ("Что я обещал?", "Сводка за сегодня"):
+            result = client.post(
+                "/api/agent/" + box, json=dict(question=question, timezone_minutes=minutes)
+            ).json()
+            card = next(s for s in result["sources"] if s["id"] == item["id"])
+            assert expected in card["label"] and quote in card["text"]
+            assert not card.get("late")
+    assert client.get("/api/memory/" + box).json() == []
 
 
 def test_promises_are_verbatim_and_not_quoted():
