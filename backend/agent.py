@@ -465,9 +465,14 @@ def mailbox_report(db, owner, account, question, offset, timezone_minutes):
         r"разбор|разбери|обещан|обещал|обязательств|просроч|подготовь ответ|черновик", q
     ):
         return weekly_review(db, owner, account, offset, timezone_minutes)
-    if re.search(
-        r"сводк|дайджест|итоги дня|что (?:нового )?сегодня|daily digest", q
-    ) and not re.search(r"недел|7 дней", q):
+    if re.fullmatch(
+        r"(?:пиксель[, ]+)?(?:что (?:мне )?(?:нужно |надо )?сделать сегодня|"
+        r"(?:мои )?(?:приоритеты|дела|план) на сегодня|что требует моего внимания)",
+        q,
+    ) or (
+        re.search(r"сводк|дайджест|итоги дня|что (?:нового )?сегодня|daily digest", q)
+        and not re.search(r"недел|7 дней", q)
+    ):
         return report(db, owner, account, "daily", offset, timezone_minutes)
     if re.search(r"обещал|мои обещания|мои обязательства|что я обещаю", q):
         return report(db, owner, account, "promises", offset, timezone_minutes)

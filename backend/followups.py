@@ -444,7 +444,6 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days
         ]
     possible = inferred_cards(rows, now.tzinfo) if mode in ("daily", "promises") else []
     active = [n for n in notes if n.kind == "mine" and n.state == "active"]
-    deadlines = [n for n in active if n.due and n.due <= day]
     hint = sent_hint(db, owner, account)
     if days is not None:
         hint = f"\nБез ответа больше {days} сут. Сначала самые старые письма." + hint
@@ -455,13 +454,20 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days
         )
     cards = []
     if mode == "daily":
+        tomorrow = (now.date() + timedelta(days=1)).isoformat()
+        horizon = (now.date() + timedelta(days=3)).isoformat()
+        deadlines = sorted(
+            (n for n in active if n.due and n.due <= horizon),
+            key=lambda n: (n.due, n.id),
+        )
         reply = (
             f"Сегодня, {now:%d.%m}: входящих — {len(incoming)}, важных — "
             f"{sum(bool(r['analysis']['important']) for r in incoming)}, загружено отправленных — {len(sent)}.\n"
             f"По всей загруженной почте: ждут вашего ответа — {len(needs)}, "
             f"вы ждёте ответа — {len(waiting)}.\n"
             f"Срок сегодня — {sum(n.due == day for n in deadlines)}, просрочено — "
-            f"{sum(n.due < day for n in deadlines)}. Возможных обещаний — {len(possible)}."
+            f"{sum(n.due < day for n in deadlines)}. На ближайшие 3 дня — "
+            f"{sum(n.due > day for n in deadlines)}.\nВозможных обещаний — {len(possible)}."
         )
     elif mode == "both":
         reply = f"Ждут вашего ответа: {len(needs)}. Вы ждёте ответа: {len(waiting)}."
@@ -475,33 +481,46 @@ def report(db, owner, account, mode, offset, minutes=0, *, suppliers=False, days
         )
     else:
         reply = f"По загруженной переписке вашего ответа ждут: {len(needs)}."
+    future_cards = []
+    ordinary_needs = []
     if mode in ("daily", "promises"):
         for n in deadlines if mode == "daily" else active:
             late = bool(n.due and n.due < day)
-            cards.append(
+            label = "Просрочено" if late else "Моё обязательство"
+            target = cards
+            if mode == "daily" and not late:
+                if n.due == day:
+                    label = "Срок сегодня"
+                else:
+                    label = "Срок завтра" if n.due == tomorrow else "Ближайший срок"
+                    target = future_cards
+            target.append(
                 dict(
                     id=n.message,
                     key=n.id,
                     part=n.part,
                     subject=n.subject,
-                    label=("Просрочено" if late else "Моё обязательство")
-                    + (" · " + n.due if n.due else ""),
+                    label=label + (" · " + n.due if n.due else ""),
                     text=n.note,
                     late=late,
                 )
             )
-        cards.extend(possible)
     if mode in ("daily", "needs", "both"):
         for r in needs:
-            cards.append(
+            important = mode == "daily" and r["analysis"]["important"]
+            target = ordinary_needs if mode == "daily" and not important else cards
+            target.append(
                 dict(
                     id=r["id"],
                     key="reply:" + r["id"],
                     subject=r["subject"],
-                    label="Ждут вашего ответа",
+                    label="Важное · ждут вашего ответа" if important else "Ждут вашего ответа",
                     text=r["sender"] + "\n" + r["analysis"]["summary"],
                 )
             )
+    cards.extend(future_cards)
+    cards.extend(ordinary_needs)
+    cards.extend(possible)
     if mode in ("daily", "waiting", "both"):
         for r in waiting:
             cards.append(

@@ -594,6 +594,84 @@ def test_promise_date_sunday_and_missing_timestamp():
         assert inferred_cards([row])[0]["label"] == "Возможное обещание · проверьте"
 
 
+def test_daily_priorities_and_local_horizon(register, monkeypatch):
+    client = register[0]()
+    box = client.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/agent/" + box
+    stamp = datetime(2026, 12, 30, 21, 30, tzinfo=UTC)
+    today = (stamp + timedelta(hours=3)).date()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return stamp.astimezone(tz)
+
+    monkeypatch.setattr("backend.followups.datetime", Clock)
+    monkeypatch.setattr("backend.main.converse", lambda *a, **kw: pytest.fail("not local"))
+    mail = client.get("/api/mail/" + box).json()
+    quotes = [f"Проверить документ {i}." for i in range(13)]
+    with engine.begin() as db:
+        for i, row in enumerate(mail):
+            db.execute(
+                messages.update()
+                .where(messages.c.id == row["id"])
+                .values(
+                    body=" ".join(quotes),
+                    received=int(stamp.timestamp()) - i - 1,
+                    analysis=row["analysis"] | {"important": i == 1, "reply": i < 2},
+                )
+            )
+    refs = []
+    for i, delta in enumerate([3, -1, 1, 0, 4, 2, 0, 0, 1, 1, 1, 1, None]):
+        data = dict(
+            confirmed=True,
+            quote=quotes[i],
+            note=quotes[i],
+            due=(today + timedelta(days=delta)).isoformat() if delta is not None else None,
+            state="done" if i == 6 else "active",
+            kind="theirs" if i == 7 else "mine",
+        )
+        response = client.post("/api/memory/confirm/" + mail[0]["id"], json=data)
+        assert response.is_success
+        refs.append(response.json())
+    before = client.get("/api/memory/" + box).json()
+
+    def ask(question, offset=0, minutes=180):
+        result = client.post(
+            path,
+            json=dict(
+                question=question,
+                offset=offset,
+                timezone_minutes=minutes,
+                ai=dict(consent=True, base="https://fixture.invalid", model="test"),
+            ),
+        ).json()
+        assert result["localReport"]
+        return result
+
+    report = ask("Что мне нужно сделать сегодня?")
+    assert "Срок сегодня — 1, просрочено — 1" in report["reply"]
+    assert "ближайшие 3 дня — 7" in report["reply"]
+    assert ask("Мои приоритеты на сегодня")["sources"] == report["sources"]
+    cards = report["sources"] + ask("Сводка за сегодня", 10)["sources"]
+    keys = [card.get("key") for card in cards]
+    assert len(cards) == report["total"]
+    assert keys[:3] == [refs[1], refs[3], "reply:" + mail[1]["id"]]
+    assert keys[3:8] == sorted([refs[2], *refs[8:12]])
+    assert keys[8:11] == [refs[5], refs[0], "reply:" + mail[0]["id"]]
+    assert not set(keys).intersection([refs[4], refs[6], refs[7], refs[12]])
+    promises = [s for offset in (0, 10) for s in ask("Что я обещал?", offset)["sources"]]
+    assert refs[12] in {s["key"] for s in promises}
+    assert cards[3]["label"].startswith("Срок завтра")
+    utc = ask("Сводка за сегодня", minutes=0)
+    assert "Срок сегодня — 1, просрочено — 0. На ближайшие 3 дня — 7" in utc["reply"]
+    by_key = {s.get("key"): s for s in utc["sources"] + ask("Сводка за сегодня", 10, 0)["sources"]}
+    assert refs[0] not in by_key
+    assert not by_key[refs[1]]["late"]
+    assert by_key[refs[3]]["label"].startswith("Срок завтра")
+    assert client.get("/api/memory/" + box).json() == before
+
+
 def test_promise_date_uses_mail_timestamp_and_requested_offset(register):
     client = register[0]()
     box = client.post("/api/accounts", json={"demo": True}).json()
