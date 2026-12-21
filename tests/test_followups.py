@@ -1,9 +1,48 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from backend.db import engine, messages
 from backend.followups import outgoing
+from backend.intelligence import analyze
 from backend.worker import record
+
+
+@pytest.mark.parametrize(
+    "body,task,promise",
+    [
+        ("Пример: «Текст\nПришлите счёт.\nПришлю чек.\nКонец».", "", ""),
+        ('Example: "Hello\r\nPlease send details.\r\nI will reply.\r\nThanks"', "", ""),
+        ("Справка: «Проверьте «Маяк». Пришлю ответ.»", "", ""),
+        ("Example: “Please send “Plan”. I will check it.”", "", ""),
+        ("Образец: «План\nОтвет не нужен.\nКонец».\nПришлю акт.", "", "Пришлю акт."),
+        ("Проверьте акт.\n«Текст\nОтвет не нужен.\nКонец»", "Проверьте акт.", ""),
+        ("«Начало\nFrom: Demo\nКонец»\nПроверьте итог.", "Проверьте итог.", ""),
+        ("«Фраза\nПришлю чек.» Пришлите акт.", "Пришлите акт.", ""),
+        ("Пример: «обрыв\nПришлите план.", "Пришлите план.", ""),
+        ("Пришлю «План» завтра.", "", "Пришлю «План» завтра."),
+        ("> «Цитата\nПроверьте акт.\n> Конец»", "Проверьте акт.", ""),
+        ("Проверьте акт.\nFrom: Demo\nПришлю чек.", "Проверьте акт.", ""),
+    ],
+)
+def test_quoted_blocks(body, task, promise):
+    result = analyze("", body)
+    assert result["requests"] == ([task] if task else [])
+    assert result["reply"] == bool(task)
+    assert outgoing(body) == ([promise] if promise else [], task)
+
+
+def test_ambiguous_marks_and_wrapped_titles():
+    assert outgoing('Монитор 24"\nПришлю договор завтра.\nМонитор 27"') == (
+        ["Пришлю договор завтра."],
+        "",
+    )
+    assert outgoing('Пример: «Название "Маяк\nПришлю договор.\nКонец»') == ([], "")
+    promise = "Пришлю «План\nпроекта» завтра."
+    request = "Проверьте «План\r\nпроекта» сегодня."
+    assert outgoing(promise + "\n" + request) == ([promise], request)
+    assert analyze("", request)["requests"] == [request]
 
 
 def test_promises_are_verbatim_and_not_quoted():
@@ -62,7 +101,10 @@ def test_no_reply_in_sent_mail_keeps_promise_in_local_report(register):
             thread="planning",
             subject="План",
             received=int(datetime.now(UTC).timestamp()),
-            body=f"{promise} Есть вопросы? Ответ не нужен.",
+            body=(
+                f"{promise} Есть вопросы? Ответ не нужен.\n"
+                "Фрагмент переписки: «Вчера\nПришлю старый договор.\nПришлите счёт?\nКонец»"
+            ),
             files=[],
         ),
         "SENT",
@@ -76,7 +118,8 @@ def test_no_reply_in_sent_mail_keeps_promise_in_local_report(register):
         return [s["text"] for s in response.json()["sources"] if s["id"] == item["id"]]
 
     assert not sources("Кто мне не ответил?")
-    assert promise in sources("Что я обещал?")[0]
+    promises = sources("Что я обещал?")
+    assert len(promises) == 1 and promise in promises[0]
     assert c.get("/api/memory/" + box).json() == []
 
 
