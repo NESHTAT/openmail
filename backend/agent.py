@@ -40,7 +40,7 @@ def suggested_reply(row):
 
 
 def weekly_review(db, owner, account, offset, minutes=0):
-    now = datetime.now(UTC)
+    now = datetime.now(timezone(timedelta(minutes=minutes)))
     today = now.date().isoformat()
     start = int((now - timedelta(days=7)).timestamp())
     end = int(now.timestamp())
@@ -111,13 +111,13 @@ def weekly_review(db, owner, account, offset, minutes=0):
         )
     rows, _ = scan(db, owner, account)
     sent = [r for r in rows if r["folder"] == "SENT" and start <= (r["received"] or 0) <= end]
-    candidates = inferred_cards(sent, timezone(timedelta(minutes=minutes)))
+    candidates = inferred_cards(sent, now.tzinfo)
     cards.extend(candidates)
     reply = (
         f"За 7 дней проверено писем: {scanned} входящих, {len(sent)} отправленных.\n"
         f"Открытых обязательств: {promises}, из них просрочено: {overdue}.\n"
         f"Отдельных просьб: {requests}.\n\n"
-        "Учитываю подтверждённые обязательства по этим письмам и все прежние просрочки (UTC). "
+        "Учитываю подтверждённые обязательства по этим письмам и все прежние просрочки по местному времени. "
         f"Возможных обещаний в отправленных: {len(candidates)}."
     )
     return {"reply": reply, "sources": cards[offset : offset + 10], "total": len(cards)}

@@ -3,6 +3,45 @@ from datetime import UTC, datetime, timedelta
 from backend.db import engine, messages
 
 
+def test_weekly_review_matches_local_midnight(register, monkeypatch):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    row = c.get("/api/mail/" + box).json()[0]
+    stamp = datetime(2026, 12, 21, 21, 30, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return stamp.astimezone(tz)
+
+    with engine.begin() as db:
+        db.execute(
+            messages.update()
+            .where(messages.c.id == row["id"])
+            .values(received=int(stamp.timestamp()) - 3600)
+        )
+    ref = c.post(
+        "/api/memory/confirm/" + row["id"],
+        json=dict(
+            confirmed=True,
+            note="Договор",
+            quote=row["analysis"]["task"],
+            kind="mine",
+            due="2026-12-21",
+        ),
+    )
+    assert ref.is_success
+    monkeypatch.setattr("backend.agent.datetime", Clock)
+    monkeypatch.setattr("backend.followups.datetime", Clock)
+    for minutes, late in [(0, False), (180, True)]:
+        for question in ("Сводка за сегодня", "Что я обещал за неделю?"):
+            result = c.post(
+                "/api/agent/" + box, json=dict(question=question, timezone_minutes=minutes)
+            ).json()
+            card = next(s for s in result["sources"] if s.get("key") == ref.json())
+            assert card["late"] is late
+
+
 def test_weekly_review(register):
     create, _ = register
     c, other = create(), create("another@example.org")
