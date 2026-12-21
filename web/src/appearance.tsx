@@ -97,7 +97,7 @@ export function Appearance({ resetTheme }: { resetTheme: () => void }) {
     );
   }
   return (
-    <section className="appearance" aria-label="Вид почты">
+    <section className="prefs-appearance" aria-label="Вид почты">
       <div className="look-controls">
         {group("accent", "Акцентный цвет")}
         {group("density", "Плотность списка")}

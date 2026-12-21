@@ -270,8 +270,9 @@
 .theme-choices button[aria-pressed="true"] {
   box-shadow: 0 0 0 1.5px var(--blue);
 }
-.appearance {
+.prefs-appearance {
   display: grid;
+  min-width: 0;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
   padding: 20px;
@@ -281,6 +282,7 @@
 }
 .look-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .look-group strong {
@@ -290,12 +292,15 @@
 .look-group > div,
 .look-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   margin-top: 5px;
 }
-.look-group button {
+.prefs-appearance .look-group button {
   flex: 1;
+  min-width: max-content;
+  white-space: nowrap;
   min-height: 38px;
   padding: 6px 3px;
   border: 1px solid var(--line);
@@ -307,6 +312,7 @@
 }
 .look-group i {
   display: grid;
+  flex: none;
   place-items: center;
   background: var(--accent-ink);
   color: var(--panel);
@@ -320,6 +326,7 @@
   stroke-width: 3;
 }
 .look-example {
+  overflow-wrap: break-word;
   border-radius: 12px;
   padding: 14px;
   background: var(--bg);
@@ -351,22 +358,24 @@
 }
 .look-footer {
   grid-column: 1/-1;
-  flex-wrap: wrap;
   justify-content: space-between;
 }
 .look-footer button {
+  max-width: 100%;
+  height: auto;
   color: var(--blue);
 }
 .look-footer svg {
+  flex: none;
   width: 15px;
 }
 @container (max-width:760px) {
-  .appearance {
-    grid-template-columns: 1fr;
+  .prefs-appearance {
+    grid-template-columns: minmax(0, 1fr);
     padding: 12px;
     gap: 14px;
   }
-  .look-group button {
+  .prefs-appearance .look-group button {
     font-size: 12px;
     min-height: 42px;
   }
