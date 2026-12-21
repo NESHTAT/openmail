@@ -29,7 +29,10 @@ PROMISE = re.compile(
 )
 UNCERTAIN = re.compile(
     r"\b(?:не|если|возможно|наверное|постараюсь|попробую|может быть|вряд ли|"
-    r"if|not|maybe|won['’]t)\b|[?«»“”\"]",
+    r"надеюсь|надеемся|скорее всего|вероятно|думаю|думаем|полагаю|попробовать|"
+    r"постараться|сомневаюсь|пожалуй|наверно|"
+    r"if|not|maybe|won['’]t|hope|hopefully|perhaps|probably|possibly|"
+    r"i think|we think|might|try to)\b|^может\s*,|[?«»“”\"]",
     re.I,
 )
 REQUEST = re.compile(
@@ -39,8 +42,58 @@ REQUEST = re.compile(
 )
 
 
+SEND = re.compile(
+    r"(?:(?:я )?(?:пришлю|отправлю|вышлю)|(?:мы )?(?:пришл[её]м|отправим)) (?P<ru>.+)"
+    r"|(?:i|we)(?: will|['’]ll) send (?P<en>.+)"
+)
+SEND_STATUS = re.compile(
+    r"(?P<before>.+?) (?:я )?уже (?:отправил|прислал)а?"
+    r"|(?:я )?уже (?:отправил|прислал)а? (?P<after>.+)"
+    r"|мы уже отправили (?P<plural>.+)"
+    r"|(?P<unneeded>.+) отправлять больше не нужно"
+    r"|отправку (?P<cancelled>.+) отменяю"
+    r"|передумала?, не (?:пришлю|отправлю) (?P<withdrawn>.+)"
+    r"|(?:i|we) (?:already sent|have already sent) (?P<en>.+)"
+    r"|(?:i|we) will not send (?P<withdrawn_en>.+) after all"
+)
+# Only known case pairs: stripping a final letter could change the object.
+CANCELLED_OBJECTS = {"договора": "договор", "отчёта": "отчёт", "счёта": "счёт", "акта": "акт"}
+OBJECT_WORD = r"[^\W_]+(?:-[^\W_]+)*"
+SIMPLE_OBJECT = re.compile(rf"{OBJECT_WORD}(?: {OBJECT_WORD}){{0,3}}")
+AMBIGUOUS_OBJECT = re.compile(
+    r"\b(?:я|мы|он|она|они|и|или|но|не|если|что|уже|ещё|еще|сегодня|завтра|вчера|"
+    r"до|к|в|на|после|через|позже|"
+    r"i|we|he|she|they|and|or|but|not|if|already|today|tomorrow|yesterday|by|on|later)\b"
+)
+
+
+def _send_object(pattern, original, sentence):
+    # Masked titles of equal length are indistinguishable. Leave them unresolved.
+    if original != sentence:
+        return None
+    text = " ".join(sentence.casefold().split()).removesuffix(".").removesuffix("!")
+    match = pattern.fullmatch(text)
+    if not match:
+        return None
+    obj = match[match.lastgroup]
+    english = match.lastgroup in ("en", "withdrawn_en")
+    if pattern is SEND:
+        obj = obj.removesuffix(" tomorrow" if english else " завтра")
+    if match.lastgroup == "cancelled":
+        obj = CANCELLED_OBJECTS.get(obj, "")
+    if (
+        SIMPLE_OBJECT.fullmatch(obj)
+        and not AMBIGUOUS_OBJECT.search(obj)
+        and not PROMISE.search(obj)
+    ):
+        if english:
+            return ("we" if text.startswith("we") else "i", obj)
+        return ("мы" if text.startswith(("мы ", "пришлем ", "пришлём ", "отправим ")) else "я", obj)
+    return None
+
+
 def outgoing(body):
-    promises = []
+    promises = {}
     question = ""
     for original, sentence in request_sentences(body):
         if len(original) > 1000:
@@ -56,14 +109,19 @@ def outgoing(body):
             or indirect_request(sentence)
         ):
             question = original
+        if promises:
+            closed = _send_object(SEND_STATUS, original, sentence)
+            # One status cannot resolve multiple deliveries with different deadlines.
+            if closed and list(promises.values()).count(closed) == 1:
+                promises = {quote: key for quote, key in promises.items() if key != closed}
         if (
             len(promises) < 8
             and PROMISE.search(sentence)
             and not UNCERTAIN.search(sentence)
             and original not in promises
         ):
-            promises.append(original)
-    return promises, question
+            promises[original] = _send_object(SEND, original, sentence)
+    return list(promises), question
 
 
 def correspondents(value):

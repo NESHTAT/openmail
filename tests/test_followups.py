@@ -45,6 +45,138 @@ def test_ambiguous_marks_and_wrapped_titles():
     assert analyze("", request)["requests"] == [request]
 
 
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("Пришлю договор.", ["Пришлю договор."]),
+        ("Надеюсь, что пришлю договор.", []),
+        ("Скорее всего, отправлю договор.", []),
+        ("Вероятно, проверю проект.", []),
+        ("Думаю, что подготовлю отчёт.", []),
+        ("Обещаю попробовать отправить отчёт.", []),
+        ("I hope I will send the draft.", []),
+        ("Perhaps I'll send the draft.", []),
+        ("I will send the draft.", ["I will send the draft."]),
+        ("Пришлю договор. Договор уже отправил.", []),
+        ("Пришлю договор. Уже отправила договор.", []),
+        ("Отправлю договор. Отправку договора отменяю.", []),
+        ("Пришлю договор. Договор отправлять больше не нужно.", []),
+        ("I will send the report. I already sent the report.", []),
+        ("Пришлю договор. Счёт уже отправил.", ["Пришлю договор."]),
+        ("Проверю договор. Договор уже отправил.", ["Проверю договор."]),
+        ("Пришлю договор. > Договор уже отправил.", ["Пришлю договор."]),
+        ("Пришлю договор.\n«Договор уже отправил.»", ["Пришлю договор."]),
+        ("Пришлю договор. Пришлю счёт. Договор уже отправил.", ["Пришлю счёт."]),
+        ("Договор уже отправил. Пришлю договор.", ["Пришлю договор."]),
+        ("Пришлю договор. Договор уже отправил?", ["Пришлю договор."]),
+        ("Пришлю договор. Коллега уже отправил договор.", ["Пришлю договор."]),
+        ("Пришлю договор. Договор ещё не отправил.", ["Пришлю договор."]),
+        ("Пришлю договор. Договор уже отправил. Пришлю договор.", ["Пришлю договор."]),
+    ],
+)
+def test_promise_status(body, expected):
+    assert outgoing(body)[0] == expected
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("Возможно, пришлю макет завтра.", []),
+        ("Maybe I will send the draft tomorrow.", []),
+        ("Пришлю макет завтра. Уже прислал макет.", []),
+        ("I will send the draft tomorrow. I have already sent the draft.", []),
+        ("Отправлю отчёт завтра. Передумал, не отправлю отчёт.", []),
+        ("I will send the draft tomorrow. I will not send the draft after all.", []),
+        (
+            "Пришлю макет завтра. Уже прислал отчёт. Уже проверил макет.",
+            ["Пришлю макет завтра."],
+        ),
+        (
+            "I will send the draft tomorrow. Alex has already sent the draft. Have I sent the draft?",
+            ["I will send the draft tomorrow."],
+        ),
+    ],
+)
+def test_promise_status_with_deadline(body, expected):
+    assert outgoing(body)[0] == expected
+
+
+def test_promise_status_ambiguous_delivery_and_author():
+    assert outgoing("Может, пришлю договор завтра.")[0] == []
+    assert outgoing("Пришлю договор. Договор я уже отправил.")[0] == []
+    assert outgoing("Пришлю отчёт. Пришлю отчёт завтра. Отчёт уже отправил.")[0] == [
+        "Пришлю отчёт.",
+        "Пришлю отчёт завтра.",
+    ]
+
+
+def test_promise_status_does_not_guess_which_document():
+    for promise, update in [
+        ("Пришлю договор №12.", "Договор №13 уже отправил."),
+        ("Пришлю договор «Маяк».", "Договор «Парус» уже отправил."),
+        ("Пришлю договор.", "Черновик договора уже отправил."),
+        ("Пришлю договор.", "Если договор уже отправил, напомни."),
+        ("Пришлю договор.", "Коллега написал: «Договор уже отправил»."),
+        ("Пришлю договор.", "Договор уже отправил вчера другой отдел."),
+        ("I will send the report.", "I already sent the report to another team."),
+        ("I will send the report.", "I already sent the report?"),
+        ("I will send the report.", "We already sent the report."),
+        ("I will send the report.", "I already sent a report."),
+        ("Мы отправим договор.", "Я уже отправил договор."),
+    ]:
+        assert outgoing(promise + "\n" + update)[0] == [promise]
+
+
+def test_promise_status_preserves_confirmed_memory_and_other_messages(register, monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Promise reports must remain local")
+
+    monkeypatch.setattr("backend.main.converse", unexpected)
+    client = register[0]()
+    box = client.post("/api/accounts", json={"demo": True}).json()
+    promise = "Пришлю договор."
+    rows = []
+    for uid, body in enumerate(
+        [promise, f"{promise} Договор уже отправил. Пришлите адрес."], start=1
+    ):
+        item = dict(
+            sender="demo@example.org",
+            recipients="editor@example.org",
+            thread="contract",
+            body=body,
+            subject="Договор",
+            received=int(datetime.now(UTC).timestamp()) + uid - 3,
+            files=[],
+        )
+        rows.append(record(box, "status", uid, True, item, "SENT"))
+    with engine.begin() as db:
+        db.execute(messages.insert(), rows)
+
+    def sources(question):
+        response = client.post(
+            "/api/agent/" + box,
+            json=dict(
+                question=question,
+                ai=dict(consent=True, base="https://fixture.invalid", model="test"),
+            ),
+        )
+        assert response.is_success and response.json()["localReport"]
+        return response.json()["sources"]
+
+    assert [s["id"] for s in sources("Что я обещал?")] == [rows[0]["id"]]
+    assert [s["id"] for s in sources("Кто мне не ответил?")] == [rows[1]["id"]]
+    result = client.post(
+        "/api/memory/confirm/" + rows[1]["id"],
+        json=dict(confirmed=True, kind="mine", note="Проверить отправку", quote=promise),
+    )
+    assert result.is_success
+    memory = "/api/memory/" + box
+    before = client.get(memory).json()
+    assert before[0]["state"] == "active"
+    assert result.json() in [s["key"] for s in sources("Что я обещал?")]
+    assert client.get(memory).json() == before
+
+
 def test_promises_are_verbatim_and_not_quoted():
     body = """В пятницу пришлю расчёт. Не отправлю отчёт.
 Если успею, проверю проект. Может быть, позвоню.
