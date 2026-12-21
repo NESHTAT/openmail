@@ -209,20 +209,25 @@ async function loadMail() {
     if (!(await contents.executeJavaScript("window.wakeReceived === true")))
       return fail();
     if (checkPassword) {
-      // Authenticate the temporary demo profile without embedding credentials in page scripts.
-      const response = await contents.session.fetch(origin + "/api/auth", {
-        method: "POST",
-        credentials: "include",
-        redirect: "error",
-        headers: { "Content-Type": "application/json", "X-OpenMail": "1" },
-        body: JSON.stringify({
-          action: "login",
-          email: "fixture@example.org",
-          password: checkPassword,
-        }),
-      });
-      if (!response.ok) {
-        console.error("Window check: demo login failed", response.status);
+      // Use the same-origin renderer request, just like the normal login form.
+      if (new URL(contents.getURL()).origin !== origin) return fail();
+      const status = await contents.executeJavaScript(`(async () => {
+        if (location.origin !== ${JSON.stringify(origin)}) return 0;
+        const response = await fetch("/api/auth", {
+          method: "POST",
+          mode: "same-origin",
+          redirect: "error",
+          headers: { "Content-Type": "application/json", "X-OpenMail": "1" },
+          body: JSON.stringify({
+            action: "login",
+            email: "fixture@example.org",
+            password: ${JSON.stringify(checkPassword)},
+          }),
+        });
+        return response.status;
+      })()`);
+      if (status < 200 || status >= 300) {
+        console.error("Window check: demo login failed", status);
         return fail();
       }
       await window.loadURL(origin + "/app", { userAgent });
