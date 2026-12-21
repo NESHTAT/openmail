@@ -6,6 +6,130 @@ from backend.db import documents, engine, messages
 from backend.search import parse
 
 
+def test_document_context_search(register, monkeypatch):
+    create, _ = register
+    c, other = create(), create("another@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    foreign = other.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/agent/" + box
+    intro, scan, unrelated = c.get("/api/mail/" + box).json()
+    with engine.begin() as db:
+        for row, folder, thread, body, names in [
+            (intro, "ARCHIVE", "a", "Обсудили запуск Орбиты. Договор на 900 000 ₽.", []),
+            (scan, "INBOX", "a", "Во вложении.", ["scan.pdf", "Счёт.pdf", "Договор.docx"]),
+            (unrelated, "SENT", "b", "Иной клиент.", ["Договор.pdf"]),
+        ]:
+            db.execute(
+                update(messages)
+                .where(messages.c.id == row["id"])
+                .values(folder=folder, thread=thread, subject="Обсуждение", body=body, files=names)
+            )
+        db.execute(
+            documents.insert().values(
+                message=scan["id"],
+                part=0,
+                text="Договор поставки на 50 000 ₽",
+                version=1,
+                sha256="test",
+            )
+        )
+        db.execute(
+            update(messages)
+            .where(messages.c.account == foreign)
+            .values(thread="b", subject="Запуск Орбиты")
+        )
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Document search must remain local")
+
+    monkeypatch.setattr("backend.main.converse", unexpected)
+
+    def ask(question, offset=0):
+        res = c.post(
+            path,
+            json=dict(
+                question=question,
+                offset=offset,
+                ai=dict(base="https://fixture.invalid", model="test", consent=True),
+            ),
+        ).json()
+        assert res["localReport"]
+        return res
+
+    q = "Найди договоры в переписке «запуск Орбиты»"
+    result = ask(q)
+    assert result["total"] == 2
+    first, second = result["sources"]
+    assert first["id"] == scan["id"] and first["part"] == 0
+    assert first["subject"] == "scan.pdf" and "поставки" in first["text"]
+    assert "Обсудили запуск Орбиты" in first["text"]
+    assert second["part"] == 2 and second["subject"] == "Договор.docx"
+    assert ask(q, 1)["sources"] == [second]
+    assert ask(q + " больше 100 000 ₽")["total"] == 0
+    assert ask(q + " на сумму 50 000 ₽")["sources"] == [first]
+    assert ask("Покажи счета из переписки «Орбиты»")["sources"][0]["part"] == 1
+    assert ask("Найди вложения в переписке «Орбиты»")["total"] == 3
+    assert ask("Найди договоры во вложениях")["total"] == 3
+    assert ask("Найди договоры от Левин во вложениях")["total"] == 2
+    assert ask("Найди договоры в переписке Орбиты")["total"] == 0
+    assert ask("Найди договоры «поставки» в переписке «Орбиты»")["total"] == 1
+    assert ask("Найди договоры во вложениях «поставки»")["total"] == 1
+    assert ask("Найди договоры в переписке «Орбиты» «поставки»")["total"] == 1
+    assert other.post(path, json={"question": q}).status_code == 404
+    with engine.begin() as db:
+        db.execute(
+            documents.insert().values(
+                message=scan["id"], part=1, text="Баланс 200 000 ₽", version=1, sha256="test"
+            )
+        )
+    assert ask(q + " больше 100 000 ₽")["total"] == 0
+    assert ask("Найди счета в переписке «Орбиты» больше 100 000 ₽")["total"] == 1
+    with engine.begin() as db:
+        db.execute(update(messages).where(messages.c.id == intro["id"]).values(folder="JUNK"))
+    assert ask(q)["total"] == 0
+    with engine.begin() as db:
+        db.execute(update(messages).where(messages.c.account == box).values(thread=""))
+        db.execute(update(messages).where(messages.c.id == intro["id"]).values(folder="INBOX"))
+    assert ask(q)["total"] == 0
+
+
+def test_context_uses_newest_matching_message(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/agent/" + box
+    rows = c.get("/api/mail/" + box).json()
+    with engine.begin() as db:
+        for i, subject in enumerate(["Орбита: начало", "Орбита: согласовано", "Готово"]):
+            db.execute(
+                update(messages)
+                .where(messages.c.id == rows[i]["id"])
+                .values(
+                    thread="same",
+                    body="",
+                    subject=subject,
+                    files=["Договор.pdf"] if i == 2 else [],
+                    received=int(datetime.fromisoformat(f"2026-0{i + 1}-01T12:00:00Z").timestamp()),
+                )
+            )
+    q = "Найди договоры в переписке «Орбита» от Белова"
+
+    def ask(query):
+        return c.post(path, json={"question": query}).json()["sources"]
+
+    (hit,) = ask(q)
+    assert hit["id"] == rows[2]["id"] and hit["part"] == 0
+    assert "В другом письме цепочки: «Орбита: согласовано»" in hit["text"]
+    assert ask(q + " за март 2026") == [hit]
+    assert not ask(q + " за февраль 2026")
+    c.post("/api/projects/" + box, json=dict(name="Макеты", terms=["Готово"]))
+    assert not ask(q + " по проекту «Макеты»")
+    with engine.begin() as db:
+        db.execute(
+            update(messages).where(messages.c.id == rows[2]["id"]).values(subject="Орбита: Готово")
+        )
+    assert "В этом письме: «Орбита: Готово»" in ask(q + " по проекту «Макеты»")[0]["text"]
+
+
 def test_periods():
     today = date(2027, 1, 1)
     last, _ = parse("Покажи документы, которые присылали на прошлой неделе", today)
