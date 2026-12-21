@@ -1,6 +1,7 @@
 """Local, reversible inferences over the synchronized part of one mailbox."""
 
 import re
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses
 from functools import lru_cache
@@ -47,8 +48,8 @@ SEND = re.compile(
     r"|(?:i|we)(?: will|['’]ll) send (?P<en>.+)"
 )
 SEND_STATUS = re.compile(
-    r"(?P<before>.+?) (?:я )?уже (?:отправил|прислал)а?"
-    r"|(?:я )?уже (?:отправил|прислал)а? (?P<after>.+)"
+    r"(?P<before>.+?) (?:я )?уже (?:отправил|прислал|выслал)а?"
+    r"|(?:я )?(?:уже )?(?:отправил|прислал|выслал)а? (?P<after>.+)"
     r"|мы уже отправили (?P<plural>.+)"
     r"|(?P<unneeded>.+) отправлять больше не нужно"
     r"|отправку (?P<cancelled>.+) отменяю"
@@ -72,13 +73,15 @@ def _send_object(pattern, original, sentence):
     if original != sentence:
         return None
     text = " ".join(sentence.casefold().split()).removesuffix(".").removesuffix("!")
+    if pattern is SEND:
+        text = re.sub(r"^(?:сегодня|завтра|today|tomorrow) ", "", text)
     match = pattern.fullmatch(text)
     if not match:
         return None
     obj = match[match.lastgroup]
     english = match.lastgroup in ("en", "withdrawn_en")
     if pattern is SEND:
-        obj = obj.removesuffix(" tomorrow" if english else " завтра")
+        obj = re.sub(r" (?:today|tomorrow)$" if english else r" (?:сегодня|завтра)$", "", obj)
     if match.lastgroup == "cancelled":
         obj = CANCELLED_OBJECTS.get(obj, "")
     if (
@@ -93,7 +96,14 @@ def _send_object(pattern, original, sentence):
 
 
 def outgoing(body):
+    promises, question, _, _ = _outgoing(body)
+    return list(promises), question
+
+
+def _outgoing(body):
     promises = {}
+    deliveries = set()
+    statuses = set()
     question = ""
     for original, sentence in request_sentences(body):
         if len(original) > 1000:
@@ -109,19 +119,20 @@ def outgoing(body):
             or indirect_request(sentence)
         ):
             question = original
-        if promises:
-            closed = _send_object(SEND_STATUS, original, sentence)
+        closed = _send_object(SEND_STATUS, original, sentence)
+        if closed:
+            if closed not in deliveries:
+                statuses.add(closed)
             # One status cannot resolve multiple deliveries with different deadlines.
-            if closed and list(promises.values()).count(closed) == 1:
+            elif list(promises.values()).count(closed) == 1:
                 promises = {quote: key for quote, key in promises.items() if key != closed}
-        if (
-            len(promises) < 8
-            and PROMISE.search(sentence)
-            and not UNCERTAIN.search(sentence)
-            and original not in promises
-        ):
-            promises[original] = _send_object(SEND, original, sentence)
-    return list(promises), question
+        if PROMISE.search(sentence) and not UNCERTAIN.search(sentence) and original not in promises:
+            delivery = _send_object(SEND, original, sentence)
+            if delivery:
+                deliveries.add(delivery)
+            if len(promises) < 8:
+                promises[original] = delivery
+    return promises, question, deliveries, statuses
 
 
 def correspondents(value):
@@ -138,17 +149,62 @@ def correspondents(value):
     return addresses
 
 
+@dataclass
+class _DeliveryHistory:
+    newer: dict = field(default_factory=dict)
+    same_time: set = field(default_factory=set)
+    timestamp: int | None = None
+
+
 def annotate_batches(batches, notes):
     """Newest first. Match replies only within a thread and with the same correspondent."""
     recorded = {(n.message, n.quote) for n in notes if n.kind == "mine" and n.part is None}
     latest = {}
+    history = _DeliveryHistory()
     contacts = lru_cache(maxsize=512)(correspondents)
     for rows in batches:
-        annotate(rows, recorded, latest, contacts)
+        annotate(rows, recorded, latest, contacts, history)
         yield rows
 
 
-def annotate(rows, recorded, latest, contacts):
+def _single_address(value):
+    # contacts drops invalid entries and merges duplicates; require one raw mailbox.
+    try:
+        ((_, address),) = getaddresses([value or ""])
+    except ValueError:
+        return None
+    if re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", address):
+        return address.casefold()
+    return None
+
+
+def _match_deliveries(row, promises, deliveries, statuses, history):
+    thread, when = row["thread"], row["received"]
+    if not thread or not thread.strip() or (when or 0) <= 0:
+        return
+    sender = _single_address(row["sender"])
+    recipient = _single_address(row["recipients"])
+    if not sender or not recipient:
+        return
+    if history.timestamp != when:
+        history.same_time.clear()
+        history.timestamp = when
+    scope = (thread, sender, recipient)
+    # Consume even on ambiguity or local closure: never skip over a nearer promise.
+    for delivery in deliveries:
+        history.same_time.add((scope, delivery))
+        stamp = history.newer.pop((scope, delivery), None)
+        if stamp is not None and stamp > when:
+            matches = [q for q, key in promises.items() if key == delivery]
+            if len(matches) == 1:
+                del promises[matches[0]]
+    # Never carry a status past a competing promise with the same timestamp.
+    for delivery in statuses:
+        if (scope, delivery) not in history.same_time:
+            history.newer[scope, delivery] = when
+
+
+def annotate(rows, recorded, latest, contacts, history):
     for row in rows:
         folder = row["folder"]
         if folder not in ("INBOX", "SENT", "ARCHIVE"):
@@ -160,7 +216,9 @@ def annotate(rows, recorded, latest, contacts):
             analysis["reply"] = False
             continue
         if sent:
-            promises, request = outgoing(row["body"])
+            promises, request, deliveries, closed = _outgoing(row["body"])
+            if deliveries or closed:
+                _match_deliveries(row, promises, deliveries, closed, history)
             analysis["promises"] = [q for q in promises if (row["id"], q) not in recorded]
         thread = row["thread"]
         when = row["received"]

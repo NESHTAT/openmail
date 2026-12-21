@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from backend.db import engine, messages
-from backend.followups import outgoing
+from backend.db import accounts, engine, messages
+from backend.followups import annotate_batches, outgoing
 from backend.intelligence import analyze
 from backend.worker import record
 
@@ -175,6 +175,192 @@ def test_promise_status_preserves_confirmed_memory_and_other_messages(register, 
     assert before[0]["state"] == "active"
     assert result.json() in [s["key"] for s in sources("Что я обещал?")]
     assert client.get(memory).json() == before
+
+
+def sent_row(when, body, **changes):
+    return {
+        "id": str(when),
+        "folder": "SENT",
+        "sender": "demo@example.org",
+        "recipients": "editor@example.org",
+        "thread": "contract",
+        "received": when,
+        "subject": "Re: Документы",
+        "analysis": {},
+        "body": body,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_equal_timestamp_status_does_not_skip_a_promise(reverse):
+    promise = "Пришлю договор."
+    pair = [sent_row(2, promise), sent_row(2, "Договор уже отправил.", id="status")]
+    if reverse:
+        pair.reverse()
+    old = sent_row(1, promise)
+    list(annotate_batches([pair[:1], pair[1:] + [old]], []))
+    assert old["analysis"]["promises"] == [promise]
+    assert next(r for r in pair if r["id"] == "2")["analysis"]["promises"] == [promise]
+
+
+@pytest.mark.parametrize("recent", ["Пришлю договор сегодня.", "Завтра пришлю договор."])
+def test_status_matches_nearest_dated_promise(recent):
+    rows = [
+        sent_row(3, "Договор уже выслал.", sender="Demo <demo@example.org>"),
+        sent_row(2, recent),
+        sent_row(1, "Пришлю договор."),
+    ]
+    next(annotate_batches([rows], []))
+    assert rows[1]["analysis"]["promises"] == []
+    assert rows[2]["analysis"]["promises"] == ["Пришлю договор."]
+
+
+@pytest.mark.parametrize(
+    "promise,status",
+    [
+        ("Пришлю договор.", "Договор уже отправил."),
+        ("Отправлю договор завтра.", "Отправку договора отменяю."),
+        ("I will send the draft.", "I already sent the draft."),
+        ("I will send the draft.", "I will not send the draft after all."),
+    ],
+)
+def test_thread_status_consumed_only_once(promise, status):
+    rows = [
+        sent_row(4, promise),
+        sent_row(3, status, recipients="Editor <EDITOR@example.org>"),
+        sent_row(2, promise),
+        sent_row(1, promise),
+    ]
+    batches = list(annotate_batches([rows[:2], rows[2:]], []))
+    assert [r["analysis"]["promises"] for batch in batches for r in batch] == [
+        [promise],
+        [],
+        [],
+        [promise],
+    ]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"folder": "INBOX"},
+        {"folder": "ARCHIVE"},
+        {"subject": "Automatic reply: Документы"},
+        {"recipients": "other@example.org"},
+        {"recipients": "editor@example.org, other@example.org"},
+        {"recipients": ""},
+        {"sender": "other@example.org"},
+        {"thread": "other"},
+        {"thread": ""},
+        {"received": 1},
+        {"received": 0},
+        {"body": "Счёт уже отправил."},
+        {"body": "Договор уже отправил?"},
+        {"body": "Договор ещё не отправил."},
+        {"body": "«Цитата\nДоговор уже отправил.\nКонец»"},
+        {"body": "Пришлю договор. Договор уже отправил."},
+    ],
+)
+def test_unrelated_status_cannot_hide_promise(changes):
+    promise = "Пришлю договор."
+    rows = [sent_row(2, "Договор уже отправил.") | changes, sent_row(1, promise)]
+    assert next(annotate_batches([rows], []))[-1]["analysis"]["promises"] == [promise]
+
+
+def test_thread_status_in_reports_and_incremental_mail(register):
+    c = register[0]()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/mail/" + box
+    promise = "Пришлю договор."
+    now = int(datetime.now(UTC).timestamp())
+
+    def item(uid, body):
+        row = sent_row(now - 10 + uid, body)
+        fields = {
+            k: row[k] for k in ("body", "thread", "sender", "recipients", "subject", "received")
+        }
+        return record(box, "cross", uid, True, dict(**fields, files=[]), "SENT")
+
+    def sources():
+        response = c.post("/api/agent/" + box, json={"question": "Что я обещал?"})
+        assert response.is_success
+        return response.json()["sources"]
+
+    original = item(1, promise + " Пришлю счёт. Подтвердите адрес?")
+    later = item(2, "Договор уже отправил.")
+    original["received"] = now - 400
+    filler = [
+        item(i, "Спасибо.") | {"thread": "other", "received": now - 8 - i} for i in range(3, 260)
+    ]
+    with engine.begin() as db:
+        db.execute(messages.insert().values(**original))
+        db.execute(messages.insert(), filler)
+    assert len(sources()) == 2
+    headers = {"Accept": "application/x-ndjson"}
+    headers["X-Mail-Cursor"] = c.get(path, headers=headers).headers["X-Mail-Cursor"]
+    with engine.begin() as db:
+        db.execute(messages.insert().values(**later))
+    delta = c.get(path, headers=headers)
+    _, changed, end = map(json.loads, delta.content.splitlines())
+    assert end is None
+    old = next(r for r in changed if r["id"] == original["id"])
+    assert old["analysis"]["promises"] == ["Пришлю счёт."]
+    assert old["analysis"]["waiting"] == "Подтвердите адрес?"
+    cards = sources()
+    assert len(cards) == 1 and "Пришлю счёт." in cards[0]["text"]
+    stream = c.get(path, headers={"Accept": "application/x-ndjson"})
+    first, second, end = map(json.loads, stream.content.splitlines())
+    assert later["id"] in {r["id"] for r in first}
+    old = next(r for r in second if r["id"] == original["id"])
+    assert old["analysis"]["promises"] == ["Пришлю счёт."]
+    headers["X-Mail-Cursor"] = stream.headers["X-Mail-Cursor"]
+    with engine.begin() as db:
+        db.execute(messages.delete().where(messages.c.id == later["id"]))
+    removed, changed, end = map(json.loads, c.get(path, headers=headers).content.splitlines())
+    assert removed == {"replace": [later["id"]]} and end is None
+    assert changed[0]["id"] == original["id"]
+    assert changed[0]["analysis"]["promises"] == [promise, "Пришлю счёт."]
+    assert len(sources()) == 2
+    with engine.begin() as db:
+        db.execute(messages.insert().values(**later))
+    ref = c.post(
+        "/api/memory/confirm/" + original["id"],
+        json=dict(confirmed=True, kind="mine", note="Проверить договор", quote=promise),
+    )
+    assert ref.is_success
+    assert ref.json() in [s["key"] for s in sources()]
+    assert c.get("/api/memory/" + box).json()[0]["state"] == "active"
+
+
+def test_thread_status_isolated_between_mailboxes(register):
+    c = register[0]()
+    first = c.post("/api/accounts", json={"demo": True}).json()
+    with engine.begin() as db:
+        db.execute(accounts.update().where(accounts.c.id == first).values(login="First demo"))
+    second = c.post("/api/accounts", json={"demo": True}).json()
+    assert isinstance(second, str) and second != first
+    promise = "Пришлю договор."
+
+    def item(box, uid, body):
+        row = sent_row(uid, body)
+        for key in ("analysis", "folder", "id"):
+            del row[key]
+        return record(box, "boxes", uid, True, dict(**row, files=[]), "SENT")
+
+    with engine.begin() as db:
+        db.execute(messages.insert(), [item(box, 1, promise) for box in (first, second)])
+    headers = {"Accept": "application/x-ndjson"}
+    path = "/api/mail/" + second
+    cursor = c.get(path, headers=headers).headers["X-Mail-Cursor"]
+    with engine.begin() as db:
+        db.execute(messages.insert().values(**item(first, 2, "Договор уже отправил.")))
+    assert c.get(path, headers=headers | {"X-Mail-Cursor": cursor}).status_code == 204
+    for box, count in [(first, 0), (second, 1)]:
+        answer = c.post("/api/agent/" + box, json={"question": "Что я обещал?"})
+        assert len(answer.json()["sources"]) == count
+        rows = c.get("/api/mail/" + box).json()
+        assert sum(len(r["analysis"].get("promises", [])) for r in rows) == count
 
 
 def test_promises_are_verbatim_and_not_quoted():
