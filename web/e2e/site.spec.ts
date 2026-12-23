@@ -125,10 +125,10 @@ test("Сайт и интерактивный пример независимы �
   await page.goto(origin);
   await expect(page).toHaveTitle(/OpenMail — Почта без суеты/);
   const news = page.locator("#news");
-  await expect(news).toContainText("Сравни версии файла");
+  await expect(news).toContainText("Поиск в TXT и CSV на компьютере");
   await expect(news.getByRole("link")).toHaveAttribute(
     "href",
-    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.33",
+    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.34",
   );
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "для вашей почты",

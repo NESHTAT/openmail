@@ -52,8 +52,17 @@ def preview(kind, data):
     text = data.decode("utf-8-sig")
     if kind == "txt":
         return dict(text=text[:MAX_TEXT], truncated=len(text) > MAX_TEXT)
-    header = text.partition("\n")[0]
-    delimiter = max(",;\t", key=header.count)
+    counts = dict.fromkeys(",;\t", 0)
+    quoted = False
+    for char in text:
+        if char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char in "\r\n":
+                break
+            if char in counts:
+                counts[char] += 1
+    delimiter = max(counts, key=counts.get)
     rows = []
     remaining = MAX_TEXT
     try:

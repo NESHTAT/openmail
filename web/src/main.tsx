@@ -604,11 +604,13 @@ type DocumentText = { part: number; text: string; sha256: string };
 function Attachments({
   m,
   parser,
+  desktop,
   target,
   onForget,
 }: {
   m: Message;
   parser: boolean;
+  desktop: boolean;
   target?: number;
   onForget: () => void;
 }) {
@@ -637,7 +639,8 @@ function Attachments({
       {m.files.map((name, i) => {
         const item = data.find((d) => d.part === i);
         const image = /\.(png|jpe?g)$/i.test(name);
-        const simple = image || /\.(txt|csv)$/i.test(name);
+        const plain = /\.(txt|csv)$/i.test(name);
+        const simple = image || plain;
         const document = /\.(docx|xlsx|pdf)$/i.test(name);
         const Icon = image
           ? FileImage
@@ -660,7 +663,7 @@ function Attachments({
                 <button onClick={() => show(expanded === i ? undefined : i)}>
                   {expanded === i ? "Свернуть" : "Открыть текст"}
                 </button>
-              ) : parser && (simple || document) ? (
+              ) : (desktop && plain) || (parser && (simple || document)) ? (
                 <button
                   disabled={busy || isPending || isError}
                   onClick={() =>
@@ -692,6 +695,12 @@ function Attachments({
                 </small>
                 {item.text.includes("[OCR]") && (
                   <small>Локальное OCR · Сверьте результат с оригиналом.</small>
+                )}
+                {item.text.endsWith("[сокращено]") && (
+                  <small>
+                    Текст сокращён. Поиск и сравнение учитывают только
+                    показанную часть.
+                  </small>
                 )}
                 <pre>{item.text}</pre>
                 <Remember message={m.id} source={item.text} part={i} />
@@ -962,6 +971,7 @@ function Reader({
           <Attachments
             m={m}
             parser={!!me.document_parser}
+            desktop={!!me.desktop}
             target={target}
             onForget={onForget}
           />

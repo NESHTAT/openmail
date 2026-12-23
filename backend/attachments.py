@@ -11,7 +11,7 @@ from .db import accounts as a
 from .db import documents as d
 from .db import engine
 from .db import messages as m
-from .documents import FORMATS
+from .documents import FORMATS, MAX_TEXT
 from .mail_oauth import mailbox
 from .preview import preview
 
@@ -105,17 +105,36 @@ def view_document(message: str, part: int, request: Request, u=Depends(user)):
         ) from None
 
 
+def desktop_text(kind, data):
+    """Index only the same bounded plain text shown by desktop preview."""
+    if kind not in ("txt", "csv"):
+        raise ValueError()
+    view = preview(kind, data)
+    text = view["text"] if kind == "txt" else "\n".join("\t".join(row) for row in view["rows"])
+    if not text.strip():
+        raise ValueError()
+    if view.get("truncated") or len(text) > MAX_TEXT:
+        marker = "\n[сокращено]"
+        text = text[: MAX_TEXT - len(marker)] + marker
+    return text
+
+
 @router.post("/{message}/{part}")
 def read_document(message: str, part: int, request: Request, u=Depends(user)):
     source = load(message, part, request, u, index=True)
     if source is None:
         return
     kind, data = source
+    local = getattr(request.app.state, "desktop", False) and kind in ("txt", "csv")
     try:
-        text = sandbox.request(kind, data)
+        text = desktop_text(kind, data) if local else sandbox.request(kind, data)
     except OSError:
         raise HTTPException(503, "Изолированный обработчик недоступен") from None
     except ValueError:
+        if local:
+            raise HTTPException(
+                422, "Проверьте кодировку UTF-8 и размер до 1 МБ. Для CSV — не более 30 столбцов."
+            ) from None
         raise HTTPException(
             422, "Не удалось прочитать файл или распознать текст. Лимит 1 МБ, изображения до 12 Мп."
         ) from None
@@ -128,7 +147,7 @@ def read_document(message: str, part: int, request: Request, u=Depends(user)):
                 part=part,
                 sha256=hashlib.sha256(data).hexdigest(),
                 text=text,
-                version="extract-2",
+                version="desktop-text-1" if local else "extract-2",
             )
             .on_conflict_do_nothing()
         )
