@@ -14,14 +14,14 @@ test("Скачивание: система, архитектура, ручной
     const links = builds
       .map(
         ([system, format, file]) =>
-          `<a data-system="${system}" href="/OpenMail-${file}"><span>${format}</span></a>`,
+          `<a data-system="${system}" href="/OpenMail-${file}"><b>${system}</b><span>${format}</span></a>`,
       )
       .join("");
     await route.fulfill({
       response,
       body: (await response.text()).replace(
         '<strong id="release">Приложение готовится к выпуску</strong>',
-        `<div class="downloads">${links}</div>`,
+        `<div class="release-version">OpenMail 0.1.0-alpha.34</div><div class="downloads">${links}</div><a href="/releases">Все версии на GitHub</a>`,
       ),
     });
   });
@@ -70,7 +70,7 @@ test("Скачивание: система, архитектура, ручной
     await primary.click();
     await expect(page.locator("#install")).toBeVisible();
   }
-  await page.setViewportSize({ width: 320, height: 680 });
+  await page.setViewportSize({ width: 320, height: 568 });
   for (const ua of ["iPhone", "Linux; Android", "Macintosh; Intel Mac OS X"]) {
     await page.goto(`${origin}/?ua=${encodeURIComponent(ua)}&touch=5`);
     await expect(primary).toHaveAttribute("href", "#example");
@@ -79,6 +79,12 @@ test("Скачивание: система, архитектура, ручной
     await page.keyboard.press("Escape");
     await page.getByText("Для компьютера", { exact: true }).click();
     await expect(page.locator("#install")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(
+      await page
+        .locator("#install")
+        .evaluate((el) => el.scrollHeight - el.clientHeight),
+    ).toBe(0);
   }
 });
 
@@ -136,10 +142,9 @@ test("Сайт и интерактивный пример независимы �
   await expect(
     page.locator('a[href="/login"],a[href="/register"],a[href="/app"]'),
   ).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "GitHub", exact: true })).toHaveAttribute(
-    "href",
-    "https://github.com/NESHTAT/openmail",
-  );
+  await expect(
+    page.getByRole("link", { name: "GitHub", exact: true }),
+  ).toHaveAttribute("href", "https://github.com/NESHTAT/openmail");
   await page.getByRole("link", { name: "Скачать", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Установка" })).toBeVisible();
   await page.keyboard.press("Escape");
