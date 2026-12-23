@@ -142,6 +142,83 @@ def test_preview_limits_and_plain_content(monkeypatch):
     assert "[формула]" in preview("xlsx", archive(SHEET))["text"]
 
 
+def test_desktop_indexes_csv_only_on_request(register, monkeypatch):
+    create, _ = register
+    c, other = create(), create("second@example.org")
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    mid = c.get("/api/mail/" + box).json()[0]["id"]
+    path = "/api/documents/" + mid
+    calls = []
+
+    def offline(kind, data):
+        calls.append(kind)
+        raise OSError()
+
+    monkeypatch.setattr(sandbox, "request", offline)
+    assert c.post(path + "/0").status_code == 503
+    monkeypatch.setattr(c.app.state, "desktop", True, raising=False)
+    assert other.post(path + "/0").status_code == 404
+    assert c.post(path + "/0/preview").is_success
+    assert c.get(path).json() == []
+    assert c.post(path + "/0").is_success
+    assert c.post(path + "/0").is_success
+    (doc,) = c.get(path).json()
+    assert "Каталог\t03\tНа проверке" in doc["text"]
+    assert c.post(path + "/1").status_code == 503
+    assert calls == ["csv", "jpg"]
+    assert c.post(path + "/0/remove").is_success
+    assert c.get(path).json() == []
+
+
+def test_desktop_txt_api(register, monkeypatch):
+    from backend import attachments
+
+    create, _ = register
+    c = create()
+    box = c.post("/api/accounts", json={"demo": True}).json()
+    path = "/api/documents/" + c.get("/api/mail/" + box).json()[0]["id"]
+    data = b"\xff"
+    monkeypatch.setattr(attachments, "load", lambda *args, **kwargs: ("txt", data))
+
+    def offline(*args):
+        raise OSError()
+
+    monkeypatch.setattr(sandbox, "request", offline)
+    assert c.post(path + "/0").status_code == 503
+    monkeypatch.setattr(c.app.state, "desktop", True, raising=False)
+    assert c.post(path + "/0").status_code == 422
+    assert c.get(path).json() == []
+    data = "Срок оплаты".encode()
+    assert c.post(path + "/0").is_success
+    assert c.get(path).json()[0]["text"] == "Срок оплаты"
+
+
+def test_desktop_text_limits():
+    from backend.attachments import desktop_text
+
+    assert desktop_text("txt", "Кириллица".encode("utf-8-sig")) == "Кириллица"
+    assert desktop_text("csv", b'"a,b,c";ID\nx;02') == "a,b,c\tID\nx\t02"
+    assert desktop_text("csv", b"a;b\n" + b"x;" * 30 + b"y") == "a\tb\n[сокращено]"
+    assert (
+        desktop_text("csv", b'Name;Code;Note\nTest;02;"a;b"') == "Name\tCode\tNote\nTest\t02\ta;b"
+    )
+    assert desktop_text("csv", b"a;b\n" * 200).count("\n") == 199
+    for bad in [b'a;"b', b"a;" * 30 + b"b"]:
+        with pytest.raises(ValueError):
+            desktop_text("csv", bad)
+    assert desktop_text("txt", b"a" * 40000) == "a" * 40000
+    for kind, data in [
+        ("txt", b"x" * 40001),
+        ("csv", b"a;b\n" * 201),
+        ("csv", b"a;" * 29 + b"b\n" + b"x" * 39970),
+    ]:
+        result = desktop_text(kind, data)
+        assert result.endswith("[сокращено]") and len(result) <= 40000
+    for bad in [b" ", b"\0", b"\xff", b"x" * 1000001]:
+        with pytest.raises(ValueError):
+            desktop_text("txt", bad)
+
+
 def test_isolated_search_and_removal(register, monkeypatch):
     create, _ = register
     c, other = create(), create("two@example.org")

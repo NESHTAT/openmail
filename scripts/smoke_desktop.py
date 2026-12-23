@@ -65,6 +65,9 @@ def recovery(executable, env, profile):
             box = client.post("/api/accounts", json={"demo": True}).raise_for_status().json()
             path = "/api/mail/" + box
             message = client.get(path).raise_for_status().json()[0]
+            document = "/api/documents/" + message["id"]
+            assert client.get(document).raise_for_status().json() == []
+            client.post(document + "/0").raise_for_status()
             client.post(
                 "/api/message/" + message["id"],
                 json={"draft": "Проверка восстановления", "previous_draft": ""},
@@ -107,6 +110,10 @@ def recovery(executable, env, profile):
                 client.get(path).raise_for_status().json()[0]["draft"] == "Проверка восстановления"
             )
             interrupted = letters + "/" + ids[0]
+            search = "/api/agent/" + box
+            query = {"question": "Во вложениях: каталог"}
+            hits = client.post(search, json=query).raise_for_status().json()["sources"]
+            assert len(hits) == 1 and hits[0]["id"] == message["id"] and hits[0]["part"] == 0
             row = client.get(interrupted).raise_for_status().json()
             assert row["delivery"] == "unknown" and row["revision"] == 2
             assert (
@@ -133,6 +140,10 @@ def recovery(executable, env, profile):
             client.post("/api/auth", json=dict(action="login", **credentials)).raise_for_status()
             assert [r["delivery"] for r in client.get(letters).json()] == ["unknown", "unknown"]
             restored = client.get(path).raise_for_status().json()[0]
+            assert client.post(search, json=query).raise_for_status().json()["sources"] == hits
+            client.post(document + "/0/remove").raise_for_status()
+            assert not client.post(search, json=query).raise_for_status().json()["sources"]
+            print("Desktop CSV: indexing, search after restart, restore and removal OK")
             if restored["id"] != message["id"] or restored["draft"] != "Проверка восстановления":
                 raise RuntimeError("Unexpected restored demo message")
     return credentials["password"], database, restored["id"]
