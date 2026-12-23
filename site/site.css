@@ -678,6 +678,25 @@ dialog p {
     margin-top: 9px;
   }
 }
+@media (max-height: 700px) {
+  #install {
+    padding: 14px;
+  }
+  #install p {
+    line-height: 1.32;
+    margin-top: 6px;
+  }
+  #install .release-version {
+    margin: -18px 0 8px;
+  }
+  #install .downloads {
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  #install .downloads a {
+    padding: 6px 9px;
+  }
+}
 .release-version {
   margin: -14px 0 16px;
   font-size: 14px;
