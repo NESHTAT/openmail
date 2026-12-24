@@ -1,36 +1,38 @@
 <div align="center">
 
+**English** · [Русский](README.ru.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/openmail-dark.svg">
   <img src="web/public/openmail.svg" width="240" alt="OpenMail">
 </picture>
 
-### Вся почта в одной ленте
+### All your inboxes in one feed
 
-**[Попробовать без установки](https://openmail.neshtat.ru/#example)** · **[Скачать alpha.35](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.35)** · [Первый запуск](#первый-запуск) · [Руководство](docs/GUIDE.md) · [Apache 2.0](LICENSE)
+**[Try the demo](https://openmail.neshtat.ru/#example)** · **[Download alpha.35](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.35)** · [First run](#first-run) · [Guide in Russian](docs/GUIDE.md) · [Apache 2.0](LICENSE)
 
 </div>
 
-OpenMail объединяет несколько ящиков на вашем компьютере или сервере. **Пиксель** покажет, кому пора ответить, найдёт ваши обещания и поможет составить черновик.
+OpenMail combines several mailboxes on your computer or server. **Pixel** highlights messages that need a reply, finds commitments you made and helps draft responses.
 
-**Новое в alpha.35:** спросите Пикселя `Сравни версии файла «Договор.txt»`. Теперь он отдельно сверяет сохранённые контрольные суммы файлов и извлечённый текст. Так видно, когда текст совпадает, а сами вложения различаются.
+**New in alpha.35:** ask Pixel `Сравни версии файла «Договор.txt»` (Compare versions of Contract.txt). Pixel checks the saved file checksums and extracted text separately, so you can see when two attachments have identical text but different contents.
 
-На macOS, Windows и Linux можно искать по содержимому TXT и CSV без отдельного сервера. В демо-ящике нажмите «Прочитать локально» у файла «План экранов.csv» и спросите Пикселя: `Во вложениях: каталог`.
+On macOS, Windows and Linux you can search TXT and CSV files without a separate server. In the demo inbox, select **Прочитать локально** (Read locally) for `План экранов.csv` and ask Pixel `Во вложениях: каталог` (Search attachments for “catalog”).
 
-На сайте можно отметить поручение и отредактировать ответ на примере вымышленного письма. В приложении можно собрать переписку по проекту и открыть письма, на которых основана сводка Пикселя.
+On the website, mark a task and edit a reply to a fictional email. In the app, group correspondence by project and open the messages behind Pixel’s summary.
 
-[![Письма проекта «Орбита» и сводка Пикселя с источниками](docs/projects.png)](docs/GUIDE.md#проекты)
+[![Orbit project messages and Pixel’s summary with sources](docs/projects.png)](docs/GUIDE.md#проекты)
 
-## Первый запуск
+## First run
 
-1. [Выберите сборку](https://openmail.neshtat.ru/#install) для macOS 13+ (Apple Silicon), Windows x64 или Ubuntu 24.04 x64. [Установите и откройте приложение](docs/GUIDE.md#первый-запуск). Python, Node.js и Docker не нужны. Сборка для Mac без нотариализации Apple, поэтому система может заблокировать запуск.
-2. Создайте локальный аккаунт и нажмите **«Открыть демонстрацию»**. Подключать почту или модель не нужно.
-3. В письме о проекте «Орбита» введите ответ в поле «Черновик». Дождитесь пометки **«Сохранено»**. Откройте письмо снова — ответ останется в черновике.
+1. [Choose a build](https://openmail.neshtat.ru/#install) for macOS 13+ (Apple Silicon), Windows x64 or Ubuntu 24.04 x64. [Install and open the app](docs/GUIDE.md#первый-запуск). You don’t need Python, Node.js or Docker. Apple has not notarized the Mac build, so macOS may block it.
+2. Create a local account and select **Открыть демонстрацию** (Open demo). You don’t need a mailbox or a model.
+3. In the Orbit (Орбита) project email, type a reply under **Черновик** (Draft). Wait for **Сохранено** (Saved). Reopen the message to see your draft.
 
 <details>
-<summary><b>Запустить alpha.35 из исходников</b></summary>
+<summary><b>Run alpha.35 from source</b></summary>
 
-Понадобятся Git, [uv](https://docs.astral.sh/uv/) и [Node.js 22](https://nodejs.org/). В пустой папке выполните:
+Install Git, [uv](https://docs.astral.sh/uv/) and [Node.js 22](https://nodejs.org/). In an empty directory, run:
 
 ```sh
 git clone --branch v0.1.0-alpha.35 --depth 1 https://github.com/NESHTAT/openmail.git
@@ -40,16 +42,23 @@ npm --prefix web run build
 uv run --locked python -m scripts.local
 ```
 
-Откройте [регистрацию](http://127.0.0.1:18080/register) и выполните шаги 2–3. Для остановки нажмите Ctrl+C. База и ключ останутся в `secrets/local/`. Для разработки в ветке `main` см. [инструкцию](CONTRIBUTING.md).
+Open [registration](http://127.0.0.1:18080/register) and follow steps 2–3. Press Ctrl+C to stop. The database and key remain in `secrets/local/`. For work on `main`, see [Contributing](CONTRIBUTING.md).
 
 </details>
 
-## Данные и ограничения
+## Data and limitations
 
-**Это предварительная версия.** [Проверки](docs/QUALIFICATION.md) проводились на вымышленных письмах. Работа с реальными почтовыми провайдерами пока не подтверждена.
+**This is a prerelease.** [Tests](docs/QUALIFICATION.md) used fictional messages. Compatibility with live email providers is still unverified.
 
-- Письма и черновики хранятся на вашем компьютере или сервере. Текст в базе читаем, поэтому используйте зашифрованный диск. Для [восстановления копии](docs/GUIDE.md#резервные-копии) понадобится исходный ключ.
-- OpenMail читает почту по IMAP и Exchange EWS. [Отправка через SMTP](docs/GUIDE.md#отправка-и-исходящие) требует подтверждения.
-- По умолчанию Пиксель работает локально. С вашего согласия [облачный чат](docs/GUIDE.md#чат-с-пикселем) передаёт модели вопрос и до четырёх предыдущих пар вопрос–ответ. Прикрепление письма требует отдельного подтверждения для каждого запроса.
+- Messages and drafts stay on your computer or server. The database stores readable text, so use an encrypted disk. [Restoring a backup](docs/GUIDE.md#резервные-копии) requires the original key.
+- OpenMail reads mail via IMAP and Exchange EWS. [Sending via SMTP](docs/GUIDE.md#отправка-и-исходящие) requires confirmation.
+- Pixel runs locally by default. With your consent, [cloud chat](docs/GUIDE.md#чат-с-пикселем) sends your question and up to four previous question–answer pairs to the model. Attaching an email requires separate confirmation for each request.
 
-[Подключить почту](docs/GUIDE.md#подключение-почты) · [Планы](docs/ROADMAP.md) · [Безопасность](SECURITY.md) · [Разработка](CONTRIBUTING.md) · [НЕШТАТ](https://github.com/NESHTAT)
+[Connect email](docs/GUIDE.md#подключение-почты) · [Roadmap](docs/ROADMAP.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [NESHTAT](https://github.com/NESHTAT)
+
+## Key terms
+
+- **Draft** — a saved reply that has not been sent.
+- **Checksum** — a value calculated from the file’s bytes to detect differences between versions.
+- **IMAP / EWS** — interfaces for reading messages from a mail server or Microsoft Exchange.
+- **SMTP** — the protocol used to send outgoing mail.
