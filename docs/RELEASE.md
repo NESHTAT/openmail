@@ -1,20 +1,20 @@
-**Поиск в TXT и CSV на компьютере.** На macOS, Windows и Linux нажмите «Прочитать локально» у вложения. OpenMail сохранит текст в профиле для поиска и сравнения без отдельного сервера. Обычный просмотр ничего не сохраняет.
+**Текст совпадает, а файлы разные?** Спросите Пикселя: `Сравни версии файла «Договор.txt»`. Теперь он сверяет сохранённые SHA-256 исходных вложений отдельно от текста. Если файлы одинаковые, расхождения распознавания не попадут в список правок.
 
 Пиксель сопоставляет два последних письма одной цепочки с одинаковым именем файла. Каждое вложение нужно предварительно прочитать в OpenMail. Для сравнения не требуется внешняя модель.
 
-**Лимиты:** UTF-8, до 1 МБ на файл, до 40 000 символов, для CSV — до 200 строк и 30 столбцов. При сокращении текста приложение предупреждает, что поиск и сравнение охватывают только сохранённую часть.
+Повторная загрузка не нужна. Если контрольные суммы недоступны, Пиксель предупредит, что сравнивает только текст. На компьютере можно прочитать TXT и CSV в UTF-8 до 1 МБ.
 
 **Ограничения сравнения.** Это выдержки из извлечённого текста, а не полный список изменений документа. Номер редакции, оформление и изображения не проверяются. Перед подписанием сверьте оригиналы.
 
-[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.34/docs/GUIDE.md#умный-поиск)
+[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.35/docs/GUIDE.md#умный-поиск)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.34/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.34/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.34/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.35/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.35/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.35/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
@@ -32,4 +32,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.34) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.34/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.35) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.35/docs/QUALIFICATION.md)

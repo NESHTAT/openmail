@@ -21,7 +21,7 @@ test("Скачивание: система, архитектура, ручной
       response,
       body: (await response.text()).replace(
         '<strong id="release">Приложение готовится к выпуску</strong>',
-        `<div class="release-version">OpenMail 0.1.0-alpha.34</div><div class="downloads">${links}</div><a href="/releases">Все версии на GitHub</a>`,
+        `<div class="release-version">OpenMail 0.1.0-alpha.35</div><div class="downloads">${links}</div><a href="/releases">Все версии на GitHub</a>`,
       ),
     });
   });
@@ -131,10 +131,10 @@ test("Сайт и интерактивный пример независимы �
   await page.goto(origin);
   await expect(page).toHaveTitle(/OpenMail — Почта без суеты/);
   const news = page.locator("#news");
-  await expect(news).toContainText("Поиск в TXT и CSV на компьютере");
+  await expect(news).toContainText("Текст совпадает, а файлы разные?");
   await expect(news.getByRole("link")).toHaveAttribute(
     "href",
-    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.34",
+    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.35",
   );
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "для вашей почты",

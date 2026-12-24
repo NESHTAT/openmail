@@ -127,7 +127,34 @@ def test_compare_versions_locally(register, monkeypatch):
             .where(documents.c.message.in_([current["id"], previous["id"]]))
             .values(text="Заголовок\n[сокращено]")
         )
-    assert "неполный" in ask()["reply"]
+    assert "Не удалось сверить SHA-256" in ask()["reply"]
+    with engine.begin() as db:
+        for row, suffix in [(current, "a"), (previous, "b")]:
+            db.execute(
+                update(documents)
+                .where(documents.c.message == row["id"])
+                .values(sha256="a" * 63 + suffix)
+            )
+    reply = ask()["reply"]
+    assert "неполный" in reply and "Файлы различаются" in reply and "текст совпадает" in reply
+    assert "a" * 63 not in reply
+    with engine.begin() as db:
+        db.execute(
+            update(documents).where(documents.c.message == previous["id"]).values(sha256="A" * 64)
+        )
+    assert "SHA-256 совпадают" in ask()["reply"]
+    with engine.begin() as db:
+        db.execute(
+            update(documents).where(documents.c.message == previous["id"]).values(text="Цена 10 ₽")
+        )
+    reply = ask()["reply"]
+    assert "Это не правки файла" in reply and "убрано" not in reply and "неполный" in reply
+    with engine.begin() as db:
+        db.execute(
+            update(documents).where(documents.c.message == previous["id"]).values(sha256="b" * 64)
+        )
+    reply = ask()["reply"]
+    assert "Файлы различаются" in reply and "Суммы — убрано: 10 ₽" in reply
     for changes in [dict(received=1735689600), dict(thread=""), dict(files=files + files)]:
         with engine.begin() as db:
             db.execute(
