@@ -76,15 +76,16 @@ def comparison_report(db, owner, account, question, minutes):
         return result("Нужны два письма одной цепочки с одинаковым именем вложения.")
 
     keys = [(row.id, part) for row, part in pair]
-    texts = {
-        (doc.message, doc.part): doc.text
+    indexed = {
+        (doc.message, doc.part): doc
         for doc in db.execute(
-            select(documents.c.message, documents.c.part, documents.c.text)
+            select(documents.c.message, documents.c.part, documents.c.text, documents.c.sha256)
             .join(m, m.c.id == documents.c.message)
             .join(accounts, accounts.c.id == m.c.account)
             .where(scope, tuple_(documents.c.message, documents.c.part).in_(keys))
         )
     }
+    texts = {key: doc.text for key, doc in indexed.items()}
     tz = timezone(timedelta(minutes=minutes))
     sources = []
     for (row, part), label in zip(pair, ("Новое письмо", "Предыдущее письмо"), strict=True):
@@ -106,10 +107,34 @@ def comparison_report(db, owner, account, question, minutes):
         return result(
             "Сначала откройте и прочитайте оба вложения. Более старые файлы не подставляю.", sources
         )
-    notice = "Сравниваю текст вложений по дате письма, не по номеру версии.\n"
-    if any(text.endswith("[сокращено]") or "[Лимит OCR:" in text for text in texts.values()):
-        notice += "Извлечённый текст неполный. Изменения за его пределами не видны.\n"
+    new, old = (texts[key] for key in keys)
+    hashes = [(indexed[key].sha256 or "").lower() for key in keys]
+    same_text = old.splitlines() == new.splitlines()
+    incomplete = any(text.endswith("[сокращено]") or "[Лимит OCR:" in text for text in (old, new))
+    warning = (
+        "Извлечённый текст неполный. Изменения за его пределами не видны.\n" if incomplete else ""
+    )
+    if not all(re.fullmatch("[0-9a-f]{64}", digest) for digest in hashes):
+        notice = "Не удалось сверить SHA-256 обоих файлов. Сравниваю только текст.\n"
+    elif hashes[0] == hashes[1]:
+        notice = "SHA-256 совпадают: при чтении это был один и тот же файл.\n"
+        if not same_text:
+            return result(
+                notice + warning + "Результаты извлечения текста различаются. Это не правки файла. "
+                "Сверьте текст с оригиналом.",
+                sources,
+            )
+    else:
+        notice = "Файлы различаются: SHA-256 не совпадают.\n"
+        if same_text:
+            return result(
+                notice + warning + "Извлечённый текст совпадает. По нему причину различий "
+                "определить нельзя. Проверьте оригиналы, включая оформление, изображения и свойства.",
+                sources,
+            )
+    if not same_text:
+        notice += "Сравниваю текст вложений по дате письма, не по номеру версии.\n"
     return result(
-        notice + compare_text(texts[keys[1]], texts[keys[0]]),
+        notice + warning + compare_text(old, new),
         sources,
     )
