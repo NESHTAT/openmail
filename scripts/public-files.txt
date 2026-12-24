@@ -14,6 +14,7 @@ CONTRIBUTING.md
 Dockerfile
 LICENSE
 README.md
+README.ru.md
 SECURITY.md
 alembic.ini
 backend/__init__.py
