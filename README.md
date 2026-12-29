@@ -9,13 +9,13 @@
 
 ### All your inboxes in one feed
 
-**[Try the demo](https://openmail.neshtat.ru/#example)** · **[Download alpha.35](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.35)** · [First run](#first-run) · [Guide in Russian](docs/GUIDE.md) · [Apache 2.0](LICENSE)
+**[Try the demo](https://openmail.neshtat.ru/#example)** · **[Download alpha.36](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.36)** · [First run](#first-run) · [Guide in Russian](docs/GUIDE.md) · [Apache 2.0](LICENSE)
 
 </div>
 
 OpenMail combines several mailboxes on your computer or server. **Pixel** highlights messages that need a reply, finds commitments you made and helps draft responses.
 
-**New in alpha.35:** ask Pixel `Сравни версии файла «Договор.txt»` (Compare versions of Contract.txt). Pixel checks the saved file checksums and extracted text separately, so you can see when two attachments have identical text but different contents.
+**New in alpha.36:** if sync removes a message and cannot safely match its new location, OpenMail keeps the saved reply text in the same mailbox’s Drafts. Look for `Восстановленный ответ:` (Recovered reply). Check the subject and enter the recipient yourself.
 
 On macOS, Windows and Linux you can search TXT and CSV files without a separate server. In the demo inbox, select **Прочитать локально** (Read locally) for `План экранов.csv` and ask Pixel `Во вложениях: каталог` (Search attachments for “catalog”).
 
@@ -30,12 +30,12 @@ On the website, mark a task and edit a reply to a fictional email. In the app, g
 3. In the Orbit (Орбита) project email, type a reply under **Черновик** (Draft). Wait for **Сохранено** (Saved). Reopen the message to see your draft.
 
 <details>
-<summary><b>Run alpha.35 from source</b></summary>
+<summary><b>Run alpha.36 from source</b></summary>
 
 Install Git, [uv](https://docs.astral.sh/uv/) and [Node.js 22](https://nodejs.org/). In an empty directory, run:
 
 ```sh
-git clone --branch v0.1.0-alpha.35 --depth 1 https://github.com/NESHTAT/openmail.git
+git clone --branch v0.1.0-alpha.36 --depth 1 https://github.com/NESHTAT/openmail.git
 cd openmail
 npm --prefix web ci
 npm --prefix web run build

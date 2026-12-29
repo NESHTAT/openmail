@@ -1323,6 +1323,7 @@ function Workspace({
     }
     setTool(tools.includes(name) ? name : "");
     if (name in filters) {
+      if (name === "Черновики") void letters.refetch();
       filter(name);
       query("");
       selectMessage("");
