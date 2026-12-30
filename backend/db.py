@@ -155,6 +155,7 @@ letters = Table(
     pk(),
     C("account", T, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True),
     C("content", JSON, nullable=False),
+    C("recovered_subject", T),
     C("delivery", T),
     C("scheduled_at", I, index=True),
     C("scheduled_route", T),

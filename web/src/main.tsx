@@ -1627,6 +1627,7 @@ function Workspace({
             }
             id={writing || "new"}
             mail={response?.mail ?? list}
+            openMessage={showSource}
             close={() => {
               write("");
               respond(undefined);
@@ -1761,6 +1762,9 @@ function Workspace({
                   className="letter"
                   onClick={() => write(row.id)}
                 >
+                  {row.recovered && !row.delivery && (
+                    <span className="recovery-label">Восстановленный ответ</span>
+                  )}
                   <strong>{row.subject || "Без темы"}</strong>
                   <small>
                     {row.delivery

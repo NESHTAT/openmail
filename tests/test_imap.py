@@ -411,11 +411,14 @@ def test_archive_continuity(stand, register, case):
         path = letters + "/" + saved["id"]
         draft = c.get(path).json()
         assert draft["content"]["html"] == "Спасибо"
-        assert draft["content"]["subject"].startswith("Восстановленный ответ:")
+        assert saved["recovered"] is True
+        assert draft["content"]["subject"] == draft["recovered_subject"] == original["subject"]
         assert not any(draft["content"][k] for k in ("to", "cc", "bcc", "references"))
         assert not draft["files"]
         assert register[0]("other@example.org").get(path).status_code == 404
-        assert c.post(path, json=dict(content=draft["content"], revision=1)).is_success
+        edited = dict(draft["content"], subject="Новая тема")
+        assert c.post(path, json=dict(content=edited, revision=1)).is_success
+        assert c.get(path).json()["recovered_subject"] == original["subject"]
         return
     assert not c.get(letters).json()
     (moved,) = rows

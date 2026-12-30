@@ -43,6 +43,71 @@ async function checkQuit(page: Page) {
   ).toBeVisible();
 }
 
+test("Ответ из alpha.36: переход к переписке только после сохранения", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18080";
+  const password = randomUUID();
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  expect(
+    (
+      await post("auth", {
+        action: "register",
+        email: randomUUID() + "@example.org",
+        password,
+      })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    const box = await (await post("accounts", { demo: true })).json();
+    const [mail] = await (
+      await page.request.get(`${origin}/api/mail/${box}`)
+    ).json();
+    const content = {
+      subject: `Восстановленный ответ: Re: ${mail.subject}`,
+      html: "Ответ",
+    };
+    const { id } = await (
+      await post(`letters/${box}/new`, { revision: 0, content })
+    ).json();
+    const path = `letters/${box}/${id}`;
+    await page.goto(origin + "/app");
+    const click = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await click("Черновики");
+    await page.getByText(content.subject, { exact: true }).click();
+    const dialog = page.locator("dialog.composer");
+    await expect(dialog.getByLabel("Кому")).toHaveValue("");
+    await click("Найти переписку по теме");
+    const match = dialog
+      .getByRole("region", { name: "Поиск переписки" })
+      .getByText(mail.subject, { exact: true });
+    await match.click();
+    await expect(page.locator("article h2")).toContainText(mail.subject);
+    await click("Черновики");
+    await page.getByText(content.subject, { exact: true }).click();
+    await click("Найти переписку по теме");
+    expect(
+      (
+        await post(path, {
+          revision: 1,
+          content: { ...content, html: "Из другой вкладки" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await dialog.getByLabel("Текст письма").fill("Не терять");
+    await match.click();
+    await expect(dialog.getByRole("status")).toHaveText("Не сохранено");
+    await expect(dialog.getByLabel("Текст письма")).toHaveText("Не терять");
+  } finally {
+    await post("security?delete=true", { password });
+  }
+});
+
 test("Новое письмо: форматирование, вложение, конфликт правок и EML", async ({
   page,
 }) => {

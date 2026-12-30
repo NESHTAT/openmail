@@ -1,18 +1,18 @@
-**Восстановление сохранённых ответов.** Если синхронизация удаляет исходное письмо из локальной базы и не находит однозначного переноса, OpenMail сохраняет текст ответа отдельным черновиком в том же ящике.
+**Поиск переписки из восстановленного ответа.** Откройте «Черновики», выберите ответ с пометкой «Восстановленный ответ» и нажмите «Найти переписку по теме».
 
-Откройте «Черновики» и найдите «Восстановленный ответ:». Список обновляется при входе. Укажите адресата вручную и проверьте тему. Вложения и адреса автоматически не переносятся.
+OpenMail покажет до пяти совпадений в загруженной почте этого ящика. Перед переходом к письму правки сохранятся. При конфликте редактор останется открыт. Совпадение темы не доказывает связь писем: адресата нужно проверить и указать вручную.
 
-Сохраняется только записанный текст. Очень длинные ответы после преобразования могут разделиться на пронумерованные части. Обновление не возвращает ранее удалённые данные.
+Для новых восстановленных ответов пометка хранится отдельно от темы. Для ответов из alpha.36 поиск доступен, пока в теме есть префикс «Восстановленный ответ:».
 
-[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.36/docs/GUIDE.md)
+[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.37/docs/GUIDE.md)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.36/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.36/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.36/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.37/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.37/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.37/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
@@ -24,4 +24,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.36) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.36/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.37) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.37/docs/QUALIFICATION.md)

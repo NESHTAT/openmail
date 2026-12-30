@@ -281,7 +281,7 @@ def preserve_moves(c, account, scans, candidates):
 
 def recover_reply(c, account, subject, draft):
     """Keep saved text without guessing a recipient or linking a different message."""
-    title = "Восстановленный ответ: " + (" ".join((subject or "").split()) or "Без темы")
+    title = " ".join((subject or "").split())
     text = draft.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
 
     def render(part):
@@ -299,6 +299,7 @@ def recover_reply(c, account, subject, draft):
                 id=secrets.token_hex(16),
                 account=account,
                 content=content,
+                recovered_subject=title,
                 files=[],
                 revision=1,
                 updated=now(),

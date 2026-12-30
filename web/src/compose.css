@@ -1,3 +1,44 @@
+.shell .recovery-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--action-ink);
+}
+.reply-recovery {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.reply-recovery p {
+  margin: 0;
+}
+.shell .reply-recovery button {
+  min-height: 44px;
+  text-align: left;
+  color: inherit;
+  background: var(--bg);
+  scroll-margin-top: 80px;
+}
+.shell .reply-recovery button[aria-expanded] {
+  color: var(--action-ink);
+  background: var(--panel);
+  justify-self: start;
+  padding-inline: 3px;
+  font-weight: 650;
+}
+.reply-recovery button span {
+  display: block;
+}
+.shell .reply-recovery button:focus-visible {
+  outline-color: var(--action-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .reply-recovery button {
+    transition: none;
+  }
+}
 dialog.composer {
   width: min(760px, 96vw);
   max-width: 96vw;

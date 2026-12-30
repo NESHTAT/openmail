@@ -259,6 +259,7 @@ def listing(box: str, u=Depends(user)):
             select(
                 letters.c.id,
                 letters.c.content["subject"].as_string().label("subject"),
+                letters.c.recovered_subject.is_not(None).label("recovered"),
                 letters.c.updated,
                 letters.c.scheduled_at,
                 letters.c.revision,
