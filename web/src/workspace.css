@@ -911,12 +911,14 @@ body:has(.shell, .boot) {
 }
 .projects form,
 .projects label,
+.search-amount,
 .project-results {
   display: grid;
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
 }
-.projects label {
+.projects label,
+.search-amount {
   gap: 6px;
   font-size: 14px;
 }

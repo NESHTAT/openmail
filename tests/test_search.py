@@ -4,7 +4,7 @@ from sqlalchemy import update
 
 from backend.db import documents, engine, messages
 from backend.document_diff import compare_text
-from backend.search import parse
+from backend.search import excerpt, parse
 
 
 def test_compare_text_flags_identical_excerpts_of_different_lengths():
@@ -297,6 +297,23 @@ def test_periods():
     assert not month.latest and month.start == date(2026, 12, 3) and month.end == today
 
 
+def test_price_range_matches_one_amount():
+    today = date(2026, 12, 30)
+    filters, _ = parse("Найди счета от 100 до 200,50 евро от Мирова за март 2026", today)
+    assert filters.sender == "мирова" and filters.start == date(2026, 3, 1)
+    assert not excerpt("Счёт: 99 EUR и 201 EUR, 150 USD", filters)
+    assert excerpt("Счёт: 100 €", filters)
+    assert excerpt("Счёт: 200,50 EUR", filters)
+    assert not excerpt("Счёт: 200,51 EUR", filters)
+    for words in ["не больше", "не   более", "до", "не выше", "не дороже"]:
+        cap, _ = parse(f"Покажи счета от Мирова {words} 50 000 ₽", today)
+        assert cap.sender == "мирова"
+        assert excerpt("Счёт 50 000 руб.", cap)
+        assert not excerpt("Счёт 50 000,01 руб.", cap)
+    phrase, _ = parse("Покажи письма «не больше 100 рублей»", today)
+    assert phrase.amount is None and phrase.text == "не больше 100 рублей"
+
+
 def test_calendar_periods():
     today = date(2027, 1, 1)
     for query, start, end in [
@@ -373,6 +390,13 @@ def test_search_sources_dates_and_isolation(register, monkeypatch):
     assert [r["part"] for r in ask("Поиск", filters=dict(text="бАЛАНС"))] == [1]
     assert len(ask("Поиск", filters=dict(text="дОгОвОр", kind="mail"))) == 3
     hits = ask(query)
+    assert ask("Найди счета от Мирова от 50 000,01 до 51 000 рублей за март 2026") == hits
+    assert ask("Найди счета во вложениях не больше 50 000,01 ₽") == hits
+    assert not ask("Найди счета во вложениях меньше 50 000,01 ₽")
+    assert not ask("Найди счета от 50 000 RUB до 60 000 USD")
+    assert not ask("Найди счета от 10 до 60 000 GBP")
+    assert not ask("Найди счета от 10 до 60 тысяч рублей")
+    assert not ask("Найди счета от 50 000 до 10 000 ₽")
     assert ask("Найди счета с 1 по 15 марта 2026 больше 50 000 рублей") == hits
     assert [r["id"] for r in ask("Покажи письма за 31.03.2026")] == [second["id"]]
     assert [r["id"] for r in ask("Покажи письма с 01.03.2026 по 31.03.2026")] == [

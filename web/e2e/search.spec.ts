@@ -256,6 +256,19 @@ test("Умный поиск: фильтры, переход к файлу и з�
     await page.goto(origin + "/app");
     await click("Умный поиск");
     const form = page.locator(".search-filters");
+    await form.getByLabel("Сравнение").selectOption("range");
+    await form.getByLabel("Сумма от").fill("100");
+    await form.getByLabel("Сумма до").fill("99");
+    await click("Найти");
+    await expect(form.locator("input:invalid")).toHaveCount(1);
+    await form.getByLabel("Сумма до").fill("120.25");
+    await click("Найти");
+    await expect(page.getByText(/от 100 до 120\.25 RUB/)).toBeVisible();
+    if (await page.getByRole("button", { name: "Закрыть чат" }).isVisible())
+      await click("Закрыть чат");
+    await click("Сбросить");
+    await expect(form.getByLabel("Сумма до")).toHaveCount(0);
+    await expect(form.getByLabel("Сумма и валюта")).toHaveValue("");
     await form.getByLabel("Проект").selectOption({ label: "Дизайн" });
     await form.getByLabel("Что искать").selectOption("file");
     await form.getByLabel("Отправитель").fill("мирова");

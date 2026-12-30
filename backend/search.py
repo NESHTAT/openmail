@@ -85,7 +85,8 @@ class Filters(BaseModel, extra="forbid"):
     end: date | None = None
     project: str | None = Field(None, max_length=64)
     amount: Decimal | None = Field(None, ge=0, max_digits=18, decimal_places=2)
-    comparison: Literal["gt", "gte", "lt", "eq"] = "gte"
+    comparison: Literal["gt", "gte", "lt", "lte", "eq"] = "gte"
+    amount_max: Decimal | None = Field(None, ge=0, max_digits=18, decimal_places=2)
     currency: Literal["RUB", "USD", "EUR"] = "RUB"
     latest: bool = False
 
@@ -106,6 +107,70 @@ def currency(unit):
     if unit.lower() in ("€", "eur", "евро"):
         return "EUR"
     return "RUB"
+
+
+class InvalidSearchAmount(ValueError):
+    pass
+
+
+COMPARISONS = {
+    "не больше": "lte",
+    "не более": "lte",
+    "не выше": "lte",
+    "не дороже": "lte",
+    "до": "lte",
+    "не меньше": "gte",
+    "не менее": "gte",
+    "не ниже": "gte",
+    "не дешевле": "gte",
+    "от": "gte",
+    "на сумму": "eq",
+    "ровно": "eq",
+    "меньше": "lt",
+    "дешевле": "lt",
+    "ниже": "lt",
+    "больше": "gt",
+    "выше": "gt",
+    "дороже": "gt",
+    "свыше": "gt",
+}
+PRICE = rf"({NUMBER})(?:\s*({UNIT}))?(?!\w|[.,]\d|\s+\d)"
+PRICE_RANGE = re.compile(rf"\bот\s+{PRICE}\s+до\s+{PRICE}", re.I)
+OPERATORS = "|".join(COMPARISONS).replace(" ", r"\s+")
+PRICE_LIMIT = re.compile(rf"\b({OPERATORS})\s+{PRICE}", re.I)
+
+
+def extract_price(q, filters):
+    # Keep offsets intact and never interpret a quoted phrase as a filter.
+    plain = re.sub(r'[«"„][^»"“]+[»"“]', lambda m: "_" * len(m[0]), q)
+    if re.search(
+        rf"\b(?:от|до)\s+\d{{1,2}}(?:\.\d{{1,2}}\.\d{{4}}|\s+(?:{'|'.join(MONTH_NAMES)}))\b", plain
+    ):
+        raise InvalidSearchDate
+    span = PRICE_RANGE.search(plain)
+    match = span or PRICE_LIMIT.search(plain)
+    if not match:
+        return q
+    # Never silently interpret a different currency or a multiplier as rubles.
+    if re.match(r"\s*(?:[a-z]{3}\b|тыс\w*|млн\w*|млрд\w*|миллион\w*|£|¥)", plain[match.end() :]):
+        raise InvalidSearchAmount
+    if not span and re.match(r"\s+до\s+", plain[match.end() :]):
+        raise InvalidSearchAmount
+    if span:
+        low, unit, high, upper_unit = span.groups()
+        if unit and upper_unit and currency(unit) != currency(upper_unit):
+            raise InvalidSearchAmount
+        filters.amount = money(low)
+        filters.amount_max = money(high)
+        filters.currency = currency(unit or upper_unit or "RUB")
+        if filters.amount > filters.amount_max:
+            raise InvalidSearchAmount
+    else:
+        operator, value, unit = match.groups()
+        filters.amount = money(value)
+        filters.comparison = COMPARISONS[" ".join(operator.split())]
+        filters.currency = currency(unit or "RUB")
+    return q[: match.start()] + q[match.end() :]
 
 
 def project_matches(row, terms):
@@ -194,6 +259,7 @@ def parse(question, today):
         unquoted = re.sub(r'[«"„][^»"“]+[»"“]', lambda match: " " * len(match[0]), q)
         if marker := re.search(r"\bво вложениях\b", unquoted):
             q = q[: marker.start()] + q[marker.end() :]
+    q = extract_price(q, filters)
     sender = re.search(
         r'\bот\s+(?:[«"„]([^»"“]+)[»"“]|(.+?)(?= (?:за |с |по |на |больше|меньше|дороже|сегодня|вчера|от )|$))',
         q,
@@ -205,23 +271,12 @@ def parse(question, today):
     if term:
         filters.text = term[1]
         q = q[: term.start()] + q[term.end() :]
-    elif kind == "mail" and not (filters.sender or filters.start or project or filters.latest):
+    elif (
+        kind == "mail"
+        and filters.amount is None
+        and not (filters.sender or filters.start or project or filters.latest)
+    ):
         return None
-    amount = re.search(
-        rf"\b(больше|выше|дороже|свыше|меньше|дешевле|от|на сумму|не менее)\s+({NUMBER})\s*({UNIT})?(?!\w)",
-        q,
-        re.I,
-    )
-    if amount:
-        filters.amount = money(amount[2])
-        filters.currency = currency(amount[3] or "RUB")
-        filters.comparison = {
-            "от": "gte",
-            "не менее": "gte",
-            "на сумму": "eq",
-            "меньше": "lt",
-            "дешевле": "lt",
-        }.get(amount[1], "gt")
     return filters, project[1].strip() if project else None
 
 
@@ -241,10 +296,16 @@ def excerpt(text, filters):
             if currency(match[2]) != filters.currency:
                 continue
             n = money(match[1])
+            if filters.amount_max is not None and n > filters.amount_max:
+                continue
             target = filters.amount
-            if {"gt": n > target, "gte": n >= target, "lt": n < target, "eq": n == target}[
-                filters.comparison
-            ]:
+            if {
+                "gt": n > target,
+                "gte": n >= target,
+                "lt": n < target,
+                "lte": n <= target,
+                "eq": n == target,
+            }[filters.comparison]:
                 pos = match.start()
                 break
         else:
@@ -340,6 +401,10 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
         labels.append("проект «" + found[0].name + "»")
     if filters.start and filters.end and filters.start > filters.end:
         return empty("Начальная дата позже конечной.")
+    if filters.amount_max is not None and (
+        filters.amount is None or filters.comparison != "gte" or filters.amount > filters.amount_max
+    ):
+        return empty("Проверьте границы суммы.")
     if files_only and filters.context:
         contexts = thread_context(db, owner, account, filters.context, terms)
         if not contexts:
@@ -386,8 +451,10 @@ def search(db, owner, account, filters, offset, minutes, project_name=None):
             if filters.kind != "mail":
                 candidate |= func.json_array_length(m.c.files) > 0
             stmt = stmt.where(candidate)
-    if filters.amount is not None:
-        sign = {"gte": "≥", "gt": ">", "lt": "<", "eq": "="}[filters.comparison]
+    if filters.amount_max is not None:
+        labels.append(f"от {filters.amount} до {filters.amount_max} {filters.currency}")
+    elif filters.amount is not None:
+        sign = {"gte": "≥", "gt": ">", "lt": "<", "lte": "≤", "eq": "="}[filters.comparison]
         labels.append(f"{sign} {filters.amount} {filters.currency}")
     hits = []
     total = 0

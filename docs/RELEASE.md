@@ -1,18 +1,18 @@
-**Поиск по точным датам с Пикселем.** Спросите: «Найди счета с 1 по 15 марта 2026» или «Покажи письма за 31.03.2026».
+**Поиск счетов по диапазону сумм.** Спросите Пикселя: «Найди счета от 100 до 500 евро». В «Умном поиске» выберите сравнение «От и до включительно».
 
-Пиксель ищет по дате получения письма, включая первый и последний день. Для вложения учитывается дата письма, а не дата внутри файла.
+Раньше Пиксель мог пропустить верхнюю границу или понять «не больше» как «больше». Теперь «не больше 500» включает 500, а «меньше 500» исключает.
 
-Раньше такой запрос мог вернуть счета за всё время. Теперь при невозможной дате, например 29 февраля 2026 года, Пиксель попросит проверить запрос. Поиск выполняется локально.
+Одна сумма должна подходить под оба ограничения. Пиксель не складывает суммы и не пересчитывает валюты. Сверяйте результат с оригиналом: совпадение может относиться к отдельной позиции, а не к итогу счёта.
 
-[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.40/docs/GUIDE.md)
+[Попробовать без установки](https://openmail.neshtat.ru/#example) · [Руководство](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.41/docs/GUIDE.md)
 
 ### Скачать
 
 | Система | Архив |
 |---|---|
-| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.40/OpenMail-macOS-arm64.dmg) |
-| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.40/OpenMail-Windows-x86_64.zip) |
-| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.40/OpenMail-Linux-x86_64.deb) |
+| macOS 13+ · Apple Silicon | [Скачать DMG](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.41/OpenMail-macOS-arm64.dmg) |
+| Windows · x64 | [Скачать ZIP](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.41/OpenMail-Windows-x86_64.zip) |
+| Ubuntu 24.04 · x64 | [Скачать DEB](https://github.com/NESHTAT/openmail/releases/download/v0.1.0-alpha.41/OpenMail-Linux-x86_64.deb) |
 
 На Windows распакуйте ZIP целиком в новую папку и запустите `OpenMail.exe`. В Ubuntu установите DEB и откройте OpenMail из меню приложений. Linux ZIP — экспериментальная сборка для систем с доступными пользовательскими пространствами имён. На Mac перенесите `OpenMail.app` из DMG в «Программы». Сборка без Developer ID и нотариализации, macOS может заблокировать запуск.
 
@@ -24,4 +24,4 @@
 
 **Ограничения.** Проверены демоданные и тестовые SMTP, IMAP и EWS. Реальные провайдеры и доставка писем во внешние ящики не проверены. OCR доступен в серверной версии. macOS-сборка без нотариализации Apple.
 
-[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.40) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.40/docs/QUALIFICATION.md)
+[Инструкция и исходники](https://github.com/NESHTAT/openmail/tree/v0.1.0-alpha.41) · [Результаты проверок](https://github.com/NESHTAT/openmail/blob/v0.1.0-alpha.41/docs/QUALIFICATION.md)

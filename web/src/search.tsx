@@ -1,4 +1,5 @@
 import { Search } from "lucide-react";
+import { useState } from "react";
 import { fields } from "./client";
 import { useProjects } from "./projects";
 
@@ -10,6 +11,8 @@ export function SmartSearch({
   review: (filters: Record<string, string | boolean>) => void;
 }) {
   const projects = useProjects(account);
+  const [range, setRange] = useState(false);
+  const [minimum, setMinimum] = useState("");
   return (
     <section className="assistant projects">
       <h2>
@@ -21,8 +24,13 @@ export function SmartSearch({
       </p>
       <form
         className="search-filters"
+        onReset={() => {
+          setRange(false);
+          setMinimum("");
+        }}
         onSubmit={(e) => {
           const data = fields(e);
+          if (data.comparison === "range") data.comparison = "gte";
           if (data.start && data.end && data.start > data.end) {
             alert("Проверьте даты: начало периода позже окончания.");
             return;
@@ -75,23 +83,33 @@ export function SmartSearch({
         </label>
         <label>
           Сравнение
-          <select name="comparison">
+          <select
+            name="comparison"
+            onChange={(e) => setRange(e.target.value === "range")}
+          >
             <option value="gte">Не меньше</option>
             <option value="gt">Больше</option>
             <option value="lt">Меньше</option>
+            <option value="lte">Не больше</option>
             <option value="eq">Ровно</option>
+            <option value="range">От и до включительно</option>
           </select>
         </label>
-        <label>
-          Сумма и валюта
+        <div className="search-amount">
+          <label htmlFor="search-amount">
+            {range ? "Сумма от" : "Сумма и валюта"}
+          </label>
           <div className="row">
             <input
+              id="search-amount"
               type="number"
               step="0.01"
               min="0"
               name="amount"
-              aria-label="Сумма"
-              placeholder="Любая"
+              required={range}
+              placeholder={range ? "0,00" : "Любая"}
+              value={minimum}
+              onChange={(e) => setMinimum(e.target.value)}
             />
             <select name="currency" aria-label="Валюта">
               <option>RUB</option>
@@ -99,7 +117,20 @@ export function SmartSearch({
               <option>EUR</option>
             </select>
           </div>
-        </label>
+        </div>
+        {range && (
+          <label>
+            Сумма до
+            <input
+              type="number"
+              step="0.01"
+              min={minimum || "0"}
+              name="amount_max"
+              required
+              placeholder="0,00"
+            />
+          </label>
+        )}
         <label className="latest">
           <input type="checkbox" name="latest" /> Только последнее совпадение
         </label>
