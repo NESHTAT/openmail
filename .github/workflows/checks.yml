@@ -12,7 +12,7 @@ jobs:
           persist-credentials: false
       - name: Scan source for secrets
         run: docker run --rm --network none -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 dir --redact /src
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
