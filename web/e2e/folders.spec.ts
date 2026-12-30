@@ -39,6 +39,7 @@ test("Папки, цепочка и общая лента изолируют я�
       });
       await route.fulfill({ json: data });
     });
+    let subject = "Другой ящик";
     await page.route("**/api/mail/second", (route) =>
       route.fulfill({
         json: [
@@ -46,7 +47,7 @@ test("Папки, цепочка и общая лента изолируют я�
             ...mail[0],
             account: "second",
             id: "unique",
-            subject: "Другой ящик",
+            subject,
             received: mail[0].received + 100,
           },
         ],
@@ -78,6 +79,16 @@ test("Папки, цепочка и общая лента изолируют я�
     );
     await expect(page.locator(".reader h2")).toHaveText("Другой ящик");
     await expect(page.locator(".conversation")).toHaveCount(0);
+    await page.locator(".letter").nth(1).click();
+    await expect(page.locator(".reader h2")).toHaveText(mail[0].subject);
+    await page.locator(".letter").first().click();
+    await expect(page.locator(".reader h2")).toHaveText("Другой ящик");
+    subject = "Обновлённое письмо";
+    await sidebar.getByLabel("Отправленные").click();
+    await expect(page.locator(".letter")).toHaveCount(1);
+    await sidebar.getByLabel("Общая лента").click();
+    await expect(page.locator(".reader h2")).toHaveText(subject);
+    await expect(page.locator(".letter")).toHaveCount(4);
     await page.setViewportSize({ width: 375, height: 812 });
     await page.getByLabel("Открыть меню").click();
     await page.locator(".drawer").getByLabel("Архив").click();
