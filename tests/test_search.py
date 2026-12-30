@@ -297,6 +297,23 @@ def test_periods():
     assert not month.latest and month.start == date(2026, 12, 3) and month.end == today
 
 
+def test_calendar_periods():
+    today = date(2027, 1, 1)
+    for query, start, end in [
+        ("с 1 по 15 марта 2026", "2026-03-01", "2026-03-15"),
+        ("с 29 декабря по 1 января 2027", "2026-12-29", "2027-01-01"),
+        ("с 30.12.2026 по 01.01", "2026-12-30", "2027-01-01"),
+        ("за 29 февраля 2024", "2024-02-29", "2024-02-29"),
+        ("за 31.12", "2026-12-31", "2026-12-31"),
+        ("за 7 дней", "2026-12-26", "2027-01-01"),
+    ]:
+        filters, _ = parse("Покажи письма от Мирова " + query, today)
+        assert filters.sender == "мирова"
+        assert (filters.start, filters.end) == (date.fromisoformat(start), date.fromisoformat(end))
+    quoted, _ = parse("Найди письма «с 1 по 15 марта»", today)
+    assert quoted.start is None and quoted.text == "с 1 по 15 марта"
+
+
 def test_search_sources_dates_and_isolation(register, monkeypatch):
     create, _ = register
     c, other = create(), create("other@example.org")
@@ -356,6 +373,14 @@ def test_search_sources_dates_and_isolation(register, monkeypatch):
     assert [r["part"] for r in ask("Поиск", filters=dict(text="бАЛАНС"))] == [1]
     assert len(ask("Поиск", filters=dict(text="дОгОвОр", kind="mail"))) == 3
     hits = ask(query)
+    assert ask("Найди счета с 1 по 15 марта 2026 больше 50 000 рублей") == hits
+    assert [r["id"] for r in ask("Покажи письма за 31.03.2026")] == [second["id"]]
+    assert [r["id"] for r in ask("Покажи письма с 01.03.2026 по 31.03.2026")] == [
+        second["id"],
+        first["id"],
+    ]
+    assert not ask("Найди счета за 29 февраля 2026")
+    assert not ask("Покажи письма с 15 по 1 марта 2026")
     assert len(hits) == 1 and hits[0]["id"] == first["id"] and hits[0]["part"] == 0
     assert "50\u00a0000,01" in hits[0]["text"]
     assert ask("Найди счета от Мирова по проекту «Дизайн» больше 50 000 ₽") == hits
