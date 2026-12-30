@@ -34,6 +34,7 @@ import {
   QueryClientProvider,
   useQuery,
   useQueries,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 import { MotionConfig, motion } from "motion/react";
 import {
@@ -732,6 +733,15 @@ function Attachments({
   );
 }
 const pageSize = 100;
+// useQueries returns a new wrapper array on every render. Keep the mailbox
+// lists stable across navigation and background requests with unchanged data.
+function combineMailboxes(results: UseQueryResult<Message[]>[]) {
+  return {
+    lists: results.map((result) => result.data),
+    loading: results.some((result) => result.isLoading),
+    failed: results.some((result) => result.isError),
+  };
+}
 const folders: Record<string, string> = {
   Отправленные: "SENT",
   Архив: "ARCHIVE",
@@ -1260,6 +1270,7 @@ function Workspace({
   const [people, selectPeople] = useState<string[]>([]);
   const unified = tab === "Общая лента" && !tool;
   const extra = useQueries({
+    combine: combineMailboxes,
     queries: unified
       ? me.accounts
           .filter((box) => box.id !== a.id)
@@ -1272,11 +1283,14 @@ function Workspace({
           }))
       : [],
   });
-  const mail = unified
-    ? [...list, ...extra.flatMap((result) => result.data || [])].sort(
-        (x, y) => y.received - x.received,
-      )
-    : list;
+  const mail = useMemo(() => {
+    if (!unified || !extra.lists.length) return list;
+    const merged = list.slice();
+    for (const rows of extra.lists) {
+      if (rows) for (const item of rows) merged.push(item);
+    }
+    return merged.sort((x, y) => y.received - x.received);
+  }, [unified, list, extra.lists]);
   const folder = folders[tab];
   const selection = useSelection();
   const title = a.local_folders?.[tab] ?? (tab === "Все" ? "Входящие" : tab);
@@ -1433,15 +1447,20 @@ function Workspace({
       delete bridge.openMailPanel;
     };
   });
-  const grouped = useMemo(() => {
+  const { grouped, byAccount } = useMemo(() => {
     const grouped = new Map<string, Message[]>();
+    const byAccount = new Map<string, Message[]>();
     for (const item of mail) {
+      if (unified) {
+        if (!byAccount.has(item.account)) byAccount.set(item.account, []);
+        byAccount.get(item.account)!.push(item);
+      }
       const key = threadKey(item);
       if (!grouped.has(key)) grouped.set(key, []);
       grouped.get(key)!.push(item);
     }
-    return grouped;
-  }, [mail]);
+    return { grouped, byAccount };
+  }, [mail, unified]);
   const hits = useBodyHits(
     unified ? me.accounts.map((box) => box.id) : [a.id],
     q,
@@ -1466,7 +1485,7 @@ function Workspace({
     return { filtered, heads, matches: Array.from(heads.values()) };
   }, [mail, tab, filters, q, hits.ids]);
   const loading =
-    ((isLoading || extra.some((result) => result.isLoading)) && !mail.length) ||
+    ((isLoading || extra.loading) && !mail.length) ||
     (!isError && !mail.length && syncing(a));
   const collecting = loading || syncing(a) || busy;
   const progress =
@@ -1475,7 +1494,7 @@ function Workspace({
       : syncing(a)
         ? "Собираю письма"
         : "Открываю почту";
-  const requested = mail.find((m) => m.id === id);
+  const requested = id ? mail.find((m) => m.id === id) : undefined;
   const selected =
     requested && (heads.has(threadKey(requested)) || unified)
       ? requested
@@ -1510,9 +1529,7 @@ function Workspace({
     unified && selected
       ? me.accounts.find((box) => box.id === selected.account) || a
       : a;
-  const contextList = unified
-    ? mail.filter((m) => m.account === context.id)
-    : list;
+  const contextList = unified ? (byAccount.get(context.id) ?? []) : list;
   const dayStart = new Date().setHours(0, 0, 0, 0);
   const todayMail =
     tool === "Сегодня"
@@ -1724,9 +1741,9 @@ function Workspace({
             )}
             {unified && (
               <small className="feed-status">
-                {extra.some((item) => item.isError) || isError
+                {extra.failed || isError
                   ? "Не все ящики доступны"
-                  : extra.some((item) => item.isLoading)
+                  : extra.loading
                     ? "Загружаю ящики…"
                     : `Входящие · ящиков: ${me.accounts.length}`}
               </small>
@@ -1763,7 +1780,9 @@ function Workspace({
                   onClick={() => write(row.id)}
                 >
                   {row.recovered && !row.delivery && (
-                    <span className="recovery-label">Восстановленный ответ</span>
+                    <span className="recovery-label">
+                      Восстановленный ответ
+                    </span>
                   )}
                   <strong>{row.subject || "Без темы"}</strong>
                   <small>
@@ -2326,7 +2345,7 @@ function Workspace({
           close={() => setChat(false)}
           account={context.id}
           ai={me.ai}
-          ids={new Set(contextList.map((m) => m.id))}
+          mail={contextList}
           reviewDraft={(id, text) => {
             const message = contextList.find((m) => m.id === id);
             if (!message) return;

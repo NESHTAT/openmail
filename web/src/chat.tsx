@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   Check,
@@ -59,7 +59,7 @@ type Props = {
     local?: boolean;
     chatConsent?: boolean;
   };
-  ids: Set<string>;
+  mail: { id: string }[];
   current?: { id: string; subject: string };
   open: (id: string, part?: number) => void;
   reviewDraft: (id: string, text: string) => void;
@@ -225,7 +225,7 @@ export function Chat({
   close,
   account,
   ai,
-  ids,
+  mail,
   current,
   open,
   reviewDraft,
@@ -234,6 +234,11 @@ export function Chat({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
+  const hasSources = turns.some((turn) => turn.sources.length > 0);
+  const ids = useMemo(
+    () => new Set(hasSources ? mail.map((message) => message.id) : []),
+    [mail, hasSources],
+  );
   const [draft, setDraft] = useState("");
   const [pending, wait] = useState("");
   const [replay, wave] = useState(0);
