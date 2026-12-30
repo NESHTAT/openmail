@@ -143,7 +143,7 @@ def tick():
             # No IMAP calls under the lock. A move and both folder snapshots
             # must commit together, or a stale worker could delete local edits.
             if archive_enabled:
-                preserve_moves(c, row.id, scans, candidates)
+                preserve_moves(c, row.id, scans, candidates, folders.get("ARCHIVE") == "missing")
             for folder, scan in scans.items():
                 # Deferred rows are already downloaded. Only unseen UIDs should
                 # schedule another immediate fetch (not a missing Archive).
@@ -193,7 +193,34 @@ def tick():
     return True
 
 
-def preserve_moves(c, account, scans, candidates):
+def defer_archive_matches(c, account, scan, counts, candidates):
+    """Wait for the archive snapshot before treating a possible return as new mail."""
+    known, epoch, _, fresh, _ = scan
+    pending = {
+        uid: item["mime_sha256"]
+        for uid, item in fresh.items()
+        if (epoch, uid) not in known and item.get("mime_sha256")
+    }
+    if not pending:
+        return
+    # Only the current download batch is queried. An interrupted scan cannot
+    # prove a move: keep the archive row and recheck both folders on recovery.
+    matches = Counter(
+        c.scalars(
+            select(m.c.mime_sha256).where(
+                m.c.account == account,
+                m.c.folder == "ARCHIVE",
+                m.c.mime_sha256.in_(set(pending.values())),
+            )
+        )
+    )
+    for uid, digest in pending.items():
+        if matches[digest] == counts[digest] == 1:
+            candidates.setdefault("INBOX", []).append((epoch, uid, digest))
+            del fresh[uid]
+
+
+def preserve_moves(c, account, scans, candidates, archive_missing):
     """Keep the original row and its foreign keys for unambiguous folder changes."""
     counts = Counter()
     missing = {}
@@ -237,8 +264,10 @@ def preserve_moves(c, account, scans, candidates):
             for key in list(known):
                 if key[0] == epoch and key[1] not in flags:
                     del known[key]
-            if dst not in scans:
+            if dst not in scans and not archive_missing:
                 candidates[src] = [(epoch, uid, digest) for uid, digest in cached[src].items()]
+                if dst == "ARCHIVE":
+                    defer_archive_matches(c, account, scans[src], counts, candidates)
 
     for digest in missing.keys() & arrivals.keys():
         src, key, row = missing[digest]
