@@ -1,5 +1,7 @@
 import socket
 import socketserver
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
@@ -35,6 +37,10 @@ class FixtureIMAP(socketserver.StreamRequestHandler):
                     state = state["archive"]
                 reply = b"* OK [UIDVALIDITY %d] epoch\r\n" % state["epoch"]
             elif cmd.startswith(b"UID SEARCH SINCE "):
+                if gate := state.get("gate"):
+                    gate[0].set()
+                    if not gate[1].wait(timeout=10):
+                        return
                 if state["fail"]:
                     return
                 reply = b"* SEARCH " + b" ".join(str(i).encode() for i in state["ids"]) + b"\r\n"
@@ -80,7 +86,13 @@ def stand(monkeypatch, mail_tls):
     msg.add_attachment(b"fake", maintype="application", subtype="pdf", filename="тест.pdf")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), FixtureIMAP) as server:
         server.state = dict(
-            ids=[1, 2], epoch=10, flags=b"", reads=0, fail=False, message=msg.as_bytes()
+            ids=[1, 2],
+            epoch=10,
+            flags=b"",
+            reads=0,
+            fail=False,
+            message=msg.as_bytes(),
+            port=server.server_address[1],
         )
         server.socket = mail_tls.wrap_socket(server.socket, server_side=True)
         connect = socket.create_connection
@@ -516,6 +528,117 @@ def test_bulk_archive(stand, register, duplicate):
         assert back[227]["draft"] == "updated"
         assert c.get("/api/me").json()["accounts"][0]["arrival"] == 0
         assert all(back[i + 200]["id"] == before[i]["id"] for i in ids)
+
+
+def test_bulk_return_during_archive_disconnect(stand, register):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    ids = list(range(1, 53))
+    payloads = {i: stand["message"] + str(i).encode() for i in ids}
+    stand.update(ids=[], folders=b'* LIST (\\Archive) "/" "Archive"\r\n')
+    archive = stand["archive"] = dict(stand, ids=ids, messages=payloads, epoch=30)
+    assert c.post("/api/folders/" + box, json=dict(folder="ARCHIVE", enabled=True)).is_success
+
+    def sync():
+        with engine.begin() as db:
+            db.execute(accounts.update().where(accounts.c.id == box).values(due=0))
+        assert worker.tick()
+
+    def rows():
+        return {r["uid"]: r for r in c.get("/api/mail/" + box).json()}
+
+    for _ in range(3):
+        sync()
+    before = rows()
+    for uid in ids:
+        assert c.post("/api/message/" + before[uid]["id"], json=dict(draft=str(uid))).is_success
+    archive["ids"] = []
+    stand.update(ids=[100 + i for i in ids] + [200], messages={100 + i: payloads[i] for i in ids})
+    sync()
+    started, resume = threading.Event(), threading.Event()
+    archive.update(fail=True, gate=(started, resume))
+    with ThreadPoolExecutor(1) as pool:
+        tick = pool.submit(sync)
+        try:
+            assert started.wait(timeout=8)
+            path = "/api/message/" + before[27]["id"]
+            assert c.post(path, json=dict(draft="Последняя правка", previous_draft="27")).is_success
+            assert (
+                c.post(path, json=dict(draft="Старая вкладка", previous_draft="27")).status_code
+                == 409
+            )
+        finally:
+            resume.set()
+        tick.result()
+    del archive["gate"]
+    sync()
+    interrupted = rows()
+    assert 200 in interrupted and interrupted[27]["draft"] == "Последняя правка"
+    assert len(interrupted) == 53
+    archive["fail"] = False
+    # Resume in a fresh interpreter with only the test database and loopback IMAP.
+    with engine.begin() as db:
+        db.execute(accounts.update().where(accounts.c.id == box).values(due=0))
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import socket, sys
+from backend import connector, worker
+connect = socket.create_connection
+connector.resolve = lambda host: "127.0.0.1"
+socket.create_connection = lambda addr, timeout: connect(("127.0.0.1", int(sys.argv[1])), timeout)
+assert worker.tick()
+""",
+            str(stand["port"]),
+        ],
+        check=True,
+        timeout=30,
+    )
+    assert all(r["folder"] == "INBOX" for r in rows().values())
+    sync()
+    after = rows()
+    assert len(after) == 53
+    assert all(after[100 + i]["id"] == before[i]["id"] for i in ids)
+    assert [after[100 + i]["draft"] for i in ids] == [
+        "Последняя правка" if i == 27 else str(i) for i in ids
+    ]
+    assert not c.get("/api/letters/" + box).json()
+    assert stand["reads"] == 53
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_archive_copy_after_disconnect(stand, register, missing):
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    stand.update(ids=[], folders=b'* LIST (\\Archive) "/" "Archive"\r\n')
+    archive = stand["archive"] = dict(stand, ids=[7], epoch=30)
+    assert c.post("/api/folders/" + box, json=dict(folder="ARCHIVE", enabled=True)).is_success
+
+    def sync():
+        with engine.begin() as db:
+            db.execute(accounts.update().where(accounts.c.id == box).values(due=0))
+        assert worker.tick()
+        return c.get("/api/mail/" + box).json()
+
+    (original,) = sync()
+    assert c.post("/api/message/" + original["id"], json=dict(draft="Ответ")).is_success
+    stand["ids"] = [42]
+    archive["fail"] = True
+    assert len(sync()) == 1
+    if missing:
+        stand["folders"] = b'* LIST (\\All) "/" "All Mail"\r\n'
+    archive["fail"] = False
+    sync()
+    rows = sync()
+    assert len(rows) == 2
+    assert {r["folder"]: r["draft"] for r in rows} == {"ARCHIVE": "Ответ", "INBOX": None}
+    assert not c.get("/api/letters/" + box).json()
 
 
 def test_draft_conflict(register):
