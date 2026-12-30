@@ -24,6 +24,57 @@ NUMBER = r"\d{1,12}(?:[ \u00a0\u202f]\d{3}){0,3}(?:[.,]\d{1,2})?"
 UNIT = r"₽|€|\$|руб(?:лей|ля|ль)?\b|RUB\b|USD\b|EUR\b|евро\b|доллар(?:ов|а)?\b"
 AMOUNT = re.compile(rf"(?<![\w.,−-])({NUMBER})[ \u00a0\u202f]{{0,3}}({UNIT})", re.I)
 MONTHS = "январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь".split()
+MONTH_NAMES = (
+    "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+)
+CALENDAR_DATE = (
+    rf"\d{{1,2}}(?:\.\d{{1,2}}(?:\.\d+)?|\s+(?:{'|'.join(MONTH_NAMES)})(?:\s+\d{{4}})?)"
+    r"\b(?!\.\d)"
+)
+DATE_QUERY = re.compile(
+    rf"\b(?:с\s+(?P<start>{CALENDAR_DATE}|\d{{1,2}})\s+по|за)\s+(?P<end>{CALENDAR_DATE})"
+)
+
+
+class InvalidSearchDate(ValueError):
+    pass
+
+
+def calendar_period(q, today):
+    match = DATE_QUERY.search(q)
+    if not match:
+        if re.search(rf"\bс\s+(?:{CALENDAR_DATE}|\d{{1,2}})\s+по\s+\d", q):
+            raise InvalidSearchDate
+        return None
+
+    def parts(text):
+        day, month, *year = text.replace(".", " ").split()
+        number = int(month) if month.isdigit() else MONTH_NAMES.index(month) + 1
+        return int(day), number, int(year[0]) if year else None
+
+    def checked(year, month, day):
+        if not 1900 <= year <= 2099:
+            raise InvalidSearchDate
+        try:
+            return date(year, month, day)
+        except ValueError as exc:
+            raise InvalidSearchDate from exc
+
+    day, month, year = parts(match["end"])
+    start = match["start"]
+    first = parts(start) if start and not start.isdigit() else None
+    end_year = year if year is not None else today.year - (month > today.month)
+    if year is None and first and first[2] is not None:
+        end_year = first[2] + (first[1] > month)
+    end = checked(end_year, month, day)
+    if not start:
+        return end, end
+    if not first:
+        return checked(end_year, month, int(start)), end
+    day, start_month, start_year = first
+    if start_year is None:
+        start_year = end_year - (start_month > month)
+    return checked(start_year, start_month, day), end
 
 
 class Filters(BaseModel, extra="forbid"):
@@ -65,6 +116,8 @@ def project_matches(row, terms):
 
 
 def period(q, today):
+    if exact := calendar_period(q, today):
+        return exact
     if "прошл" in q and "недел" in q:
         monday = today - timedelta(days=today.weekday())
         return monday - timedelta(days=7), monday - timedelta(days=1)
