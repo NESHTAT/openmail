@@ -10,7 +10,7 @@ test("Переключение языка сайта, новости и англ
   await page.getByRole("link", { name: "English" }).click();
   await expect(page).toHaveURL(origin + "/en.html#news");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.locator("#news")).toContainText("Search by exact date");
+  await expect(page.locator("#news")).toContainText("Find invoices by amount");
   await expect(page.locator("body")).not.toContainText(/[А-Яа-яЁё]/);
   await page.getByText("Try the demo").click();
   await page.getByRole("button", { name: "Invoice" }).click();
@@ -46,7 +46,7 @@ test("Скачивание: система, архитектура, ручной
       response,
       body: (await response.text()).replace(
         '<strong id="release">Приложение готовится к выпуску</strong>',
-        `<div class="release-version">OpenMail 0.1.0-alpha.40</div><div class="downloads">${links}</div><a href="/releases">Все версии на GitHub</a>`,
+        `<div class="release-version">OpenMail 0.1.0-alpha.41</div><div class="downloads">${links}</div><a href="/releases">Все версии на GitHub</a>`,
       ),
     });
   });
@@ -156,10 +156,10 @@ test("Сайт и интерактивный пример независимы �
   await page.goto(origin);
   await expect(page).toHaveTitle(/OpenMail — Почта без суеты/);
   const news = page.locator("#news");
-  await expect(news).toContainText("Поиск по точным датам");
+  await expect(news).toContainText("Поиск счетов по сумме");
   await expect(news.getByRole("link")).toHaveAttribute(
     "href",
-    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.40",
+    "https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.41",
   );
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "для вашей почты",

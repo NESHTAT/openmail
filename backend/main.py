@@ -63,7 +63,7 @@ from .models import router as models_router
 from .organize import router as organize_router
 from .rules import Rules, apply_rules
 from .sandbox import SOCKET
-from .search import Filters, InvalidSearchDate, parse, project_matches, search
+from .search import Filters, InvalidSearchAmount, InvalidSearchDate, parse, project_matches, search
 from .worker import record
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -573,6 +573,13 @@ def agent(id: str, b: Question, request: Request, u=Depends(user)):
         today = datetime.now(timezone(timedelta(minutes=b.timezone_minutes))).date()
         try:
             parsed = parse(b.question, today)
+        except InvalidSearchAmount:
+            return dict(
+                reply="Проверьте границы и укажите одну валюту. Например: «Найди счета от 100 до 500 евро».",
+                sources=[],
+                total=0,
+                localReport=True,
+            )
         except InvalidSearchDate:
             return dict(
                 reply="Проверьте даты. Например: «Найди счета с 1 по 15 марта 2026».",
