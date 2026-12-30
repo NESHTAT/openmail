@@ -1,8 +1,10 @@
 """Assemble an explicit allowlist of public files, without publishing."""
 
 import argparse
+import json
 import os
 import re
+from html import escape, unescape
 from pathlib import Path
 from shutil import copyfile, rmtree
 
@@ -85,7 +87,43 @@ if args.released:
     )
     if f'href="{url}/releases"' not in html:
         raise ValueError("Missing release link")
+translations = json.loads((root / "site/en.json").read_text(encoding="utf-8"))
+
+
+def translate(match):
+    text = match[0]
+    if not re.search("[А-Яа-яЁё]", text):
+        return text
+    key = " ".join(unescape(text).split())
+    if key not in translations:
+        raise ValueError(f"Missing English translation: {key}")
+    return text.replace(text.strip(), escape(translations[key]))
+
+
+# Translate text nodes and accessible labels in the shared static template.
+english = re.sub(
+    r'(?<=>)[^<]+|(?<=aria-label=")[^"]+|(?<=alt=")[^"]+|(?<=content=")[^"]+', translate, html
+)
+html = html.replace(
+    "{{LANGUAGE_LINK}}",
+    '<a class="language" href="en.html" hreflang="en" lang="en" aria-label="English">EN</a>',
+)
+english = english.replace('<html lang="ru">', '<html lang="en">').replace(
+    "{{LANGUAGE_LINK}}",
+    '<a class="language" href="./" hreflang="ru" lang="ru" aria-label="Русский">RU</a>',
+)
+if 'aria-label="Русский"' not in english:
+    raise ValueError("Missing language switch")
+for name, content in [
+    ("index.html", html),
+    ("en.html", english),
+    ("site.js", (out / "site.js").read_text()),
+    ("site.css", (out / "site.css").read_text()),
+]:
+    if re.search(r"[\u2190-\u21ff\u2794-\u27bf\u27f0-\u27ff\u2900-\u297f]", unescape(content)):
+        raise ValueError(f"Arrows are not allowed on the site: {name}")
 (out / "index.html").write_text(html, encoding="utf-8")
+(out / "en.html").write_text(english, encoding="utf-8")
 fonts = root / "web/node_modules/@fontsource-variable/inter"
 copyfile(fonts.parent / "manrope/files/manrope-latin-wght-normal.woff2", out / "manrope.woff2")
 for name in ["latin", "cyrillic"]:

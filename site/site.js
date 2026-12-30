@@ -1,4 +1,11 @@
 const find = (selector) => document.querySelector(selector);
+const english = document.documentElement.lang === "en";
+const language = find(".language");
+function keepSection() {
+  language.hash = ["#features", "#news"].includes(location.hash) ? location.hash : "";
+}
+keepSection();
+window.addEventListener("hashchange", keepSection);
 
 async function suggestDownload() {
   const actions = find(".actions");
@@ -14,7 +21,7 @@ async function suggestDownload() {
     actions.prepend(demo);
     demo.classList.add("cta");
     download.classList.remove("cta");
-    download.textContent = "Для компьютера";
+    download.textContent = english ? "Desktop app" : "Для компьютера";
     return;
   }
 
@@ -52,7 +59,7 @@ async function suggestDownload() {
   const direct = document.createElement("a");
   direct.className = "cta";
   direct.href = file.href;
-  direct.textContent = `Скачать для ${system}`;
+  direct.textContent = english ? `Download for ${system}` : `Скачать для ${system}`;
   direct.setAttribute("aria-describedby", "build-format");
   find("#build-format").textContent = file.querySelector("span").textContent;
   find(".build-info").hidden = false;
@@ -316,7 +323,7 @@ theme.onclick = () => {
 document.querySelectorAll("dialog").forEach((panel) => {
   const close = document.createElement("button");
   close.className = "close";
-  close.setAttribute("aria-label", "Закрыть");
+  close.setAttribute("aria-label", english ? "Close" : "Закрыть");
   close.onclick = () => panel.close();
   panel.prepend(close);
   panel.addEventListener("click", (event) => {
@@ -368,8 +375,26 @@ const done = find("#done");
 const fields = ["subject", "sender", "intro", "quote", "task"].map((id) =>
   find("#" + id),
 );
-const letters = [
-  [...fields.map((el) => el.textContent), draft.value, false],
+const letters = english ? [
+  [
+    "Printing invoice",
+    "Ilya Levin",
+    "Accounting has updated the invoice.",
+    "Please send your billing details today.",
+    "Send billing details today",
+    "Thanks for the updated invoice, Ilya. I’ll send the billing details today.",
+    false,
+  ],
+  [
+    "Team meeting",
+    "Nina Belova",
+    "We’ve moved the meeting to Thursday.",
+    "Please confirm by Wednesday.",
+    "Confirm attendance by Wednesday",
+    "Hi Nina, Thursday works for me. See you then!",
+    false,
+  ],
+] : [
   [
     "Счёт за печать",
     "Илья Левин",
@@ -389,6 +414,7 @@ const letters = [
     false,
   ],
 ];
+letters.unshift([...fields.map((el) => el.textContent), draft.value, false]);
 let current = 0;
 tabs("#examples", (index) => {
   letters[current][5] = draft.value;
@@ -445,11 +471,11 @@ function copy(button, source) {
   button.onclick = async () => {
     try {
       await navigator.clipboard.writeText(source.value ?? source.textContent);
-      button.textContent = "Скопировано ✓";
+      button.textContent = english ? "Copied ✓" : "Скопировано ✓";
     } catch {
       if (source === draft) draft.select();
       else getSelection().selectAllChildren(source);
-      button.textContent = "Текст выделен — нажмите Ctrl+C или ⌘C";
+      button.textContent = english ? "Text selected. Press Ctrl+C or ⌘C" : "Текст выделен — нажмите Ctrl+C или ⌘C";
     }
     clearTimeout(reset);
     reset = setTimeout(() => (button.textContent = original), 2400);

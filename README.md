@@ -9,7 +9,7 @@
 
 ### All your inboxes in one feed
 
-**[Try the demo](https://openmail.neshtat.ru/#example)** · **[Download alpha.39](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.39)** · [First run](#first-run) · [Guide in Russian](docs/GUIDE.md) · [Apache 2.0](LICENSE)
+**[Try the demo](https://openmail.neshtat.ru/en.html#example)** · **[Download alpha.39](https://github.com/NESHTAT/openmail/releases/tag/v0.1.0-alpha.39)** · [First run](#first-run) · [Guide in Russian](docs/GUIDE.md) · [Apache 2.0](LICENSE)
 
 </div>
 
@@ -25,7 +25,7 @@ On the website, mark a task and edit a reply to a fictional email. In the app, g
 
 ## First run
 
-1. [Choose a build](https://openmail.neshtat.ru/#install) for macOS 13+ (Apple Silicon), Windows x64 or Ubuntu 24.04 x64. [Install and open the app](docs/GUIDE.md#первый-запуск). You don’t need Python, Node.js or Docker. Apple has not notarized the Mac build, so macOS may block it.
+1. [Choose a build](https://openmail.neshtat.ru/en.html#install) for macOS 13+ (Apple Silicon), Windows x64 or Ubuntu 24.04 x64. [Install and open the app](docs/GUIDE.md#первый-запуск). You don’t need Python, Node.js or Docker. Apple has not notarized the Mac build, so macOS may block it.
 2. Create a local account and select **Открыть демонстрацию** (Open demo). You don’t need a mailbox or a model.
 3. In the Orbit (Орбита) project email, type a reply under **Черновик** (Draft). Wait for **Сохранено** (Saved). Reopen the message to see your draft.
 
