@@ -43,27 +43,14 @@ async function checkQuit(page: Page) {
   ).toBeVisible();
 }
 
-test("Ответ из alpha.36: переход к переписке только после сохранения", async ({
-  page,
-}) => {
+async function checkRecovery(page: Page, box: string) {
   const origin = "http://127.0.0.1:18080";
-  const password = randomUUID();
   const post = (path: string, data: object) =>
     page.request.post(`${origin}/api/${path}`, {
       data,
       headers: { "X-OpenMail": "1" },
     });
-  expect(
-    (
-      await post("auth", {
-        action: "register",
-        email: randomUUID() + "@example.org",
-        password,
-      })
-    ).ok(),
-  ).toBeTruthy();
   try {
-    const box = await (await post("accounts", { demo: true })).json();
     const [mail] = await (
       await page.request.get(`${origin}/api/mail/${box}`)
     ).json();
@@ -104,9 +91,9 @@ test("Ответ из alpha.36: переход к переписке тольк�
     await expect(dialog.getByRole("status")).toHaveText("Не сохранено");
     await expect(dialog.getByLabel("Текст письма")).toHaveText("Не терять");
   } finally {
-    await post("security?delete=true", { password });
+    await page.close();
   }
-});
+}
 
 test("Новое письмо: форматирование, вложение, конфликт правок и EML", async ({
   page,
@@ -268,6 +255,9 @@ test("Новое письмо: форматирование, вложение, �
     const receipt = page.getByRole("dialog", { name: "Исходящие" });
     await expect(receipt).toContainText("План.txt");
     await expect(receipt.getByRole("textbox")).toHaveCount(0);
+    await test.step("Ответ из alpha.36: переход только после сохранения", async () => {
+      await checkRecovery(await page.context().newPage(), box);
+    });
     await test.step("Выход во время сохранения и конфликт правок", async () => {
       await page.goto(origin + "/app");
       await checkQuit(page);
