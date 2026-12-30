@@ -51,6 +51,7 @@ body:has(.shell, .boot) {
 }
 .shell,
 .boot {
+  --action-ink: light-dark(#b83b0b, #ff6b1a);
   --line: light-dark(#e8e9eb, #303135);
   --bg: light-dark(#f4f5f6, #161719);
   --panel: light-dark(#fff, #1e1f22);

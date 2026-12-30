@@ -30,6 +30,7 @@ export const deliveryLabels = {
 };
 type Delivery = keyof typeof deliveryLabels;
 type Summary = {
+  recovered?: boolean;
   revision: number;
   scheduled_at?: number | null;
   id: string;
@@ -47,6 +48,7 @@ type Content = {
   html: string;
 };
 type Draft = {
+  recovered_subject?: string | null;
   scheduled_at?: number | null;
   delivery?: Delivery | null;
   id: string;
@@ -68,6 +70,7 @@ type Props = {
   login: string;
   id: string;
   mail: Message[];
+  openMessage: (id: string) => void;
   close: () => void;
 };
 const empty: Draft = {
@@ -88,6 +91,87 @@ const clean = (html: string) =>
     ALLOWED_URI_REGEXP: /^https?:\/\//i,
   });
 const path = (account: string) => "letters/" + account;
+const legacyPrefix = "Восстановленный ответ: ";
+const subjectKey = (value: string) =>
+  value
+    .trim()
+    .replace(/^(?:(?:re|fw|fwd|ответ|пересылка):\s*)+/i, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+function Recovery({
+  draft,
+  account,
+  mail,
+  visit,
+}: {
+  draft: Draft;
+  account: string;
+  mail: Message[];
+  visit: (id: string) => void;
+}) {
+  const [expanded, expand] = useState(false);
+  const legacy = draft.recovered_subject == null;
+  if (legacy && !draft.content.subject.startsWith(legacyPrefix)) return null;
+  const original =
+    draft.recovered_subject ??
+    draft.content.subject
+      .slice(legacyPrefix.length)
+      .replace(/ \(\d+\/\d+\)$/, "");
+  const key = legacy && original === "Без темы" ? "" : subjectKey(original);
+  const matches: Message[] = [];
+  if (expanded && key) {
+    for (const m of mail) {
+      if (
+        m.account !== account ||
+        !["INBOX", "ARCHIVE", "SENT"].includes(m.folder) ||
+        ["TRASH", "JUNK"].includes(m.source_folder)
+      )
+        continue;
+      if (subjectKey(m.subject) === key) matches.push(m);
+      if (matches.length === 6) break;
+    }
+  }
+  return (
+    <section className="reply-recovery" aria-label="Поиск переписки">
+      <p>
+        {legacy
+          ? "Проверьте тему и адресата перед отправкой."
+          : "При синхронизации не удалось связать ответ с письмом. Проверьте тему и укажите адресата вручную."}
+      </p>
+      {key && (
+        <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          {expanded ? "Скрыть совпадения" : "Найти переписку по теме"}
+        </button>
+      )}
+      {expanded &&
+        (matches.length ? (
+          <>
+            <small>
+              Совпадение темы не подтверждает связь. При переходе ответ
+              сохранится в черновиках.
+            </small>
+            {matches.slice(0, 5).map((m) => (
+              <button key={m.id} onClick={() => visit(m.id)}>
+                <strong>{m.subject}</strong>
+                <span>
+                  {m.sender} ·{" "}
+                  {new Date(m.received * 1000).toLocaleDateString("ru")}
+                </span>
+              </button>
+            ))}
+            {matches.length > 5 && (
+              <small>Показаны первые пять совпадений.</small>
+            )}
+          </>
+        ) : (
+          <small role="status">
+            В загруженных письмах этого ящика совпадений нет.
+          </small>
+        ))}
+    </section>
+  );
+}
 export function useLetters(account: string) {
   return useQuery<Summary[]>({
     queryKey: ["letters", account],
@@ -339,6 +423,7 @@ const failure = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сохранения.";
 
 function Editor({
+  openMessage,
   offline,
   smtp,
   source,
@@ -505,7 +590,10 @@ function Editor({
       lock(false);
     }
   }
-  async function finish(action: "close" | "download" | "delete" | "review") {
+  async function finish(
+    action: "close" | "download" | "delete" | "review",
+    message?: string,
+  ) {
     if (busy) return;
     lock(true);
     try {
@@ -523,6 +611,7 @@ function Editor({
       if (current.current !== saved.current && !(await flush())) return;
       if (action === "close") {
         close();
+        if (message) openMessage(message);
         return;
       }
       const { id, revision } = saved.current;
@@ -646,6 +735,14 @@ function Editor({
       </header>
       <fieldset disabled={busy}>
         <small>Ящик: {login}</small>
+        {!initial.delivery && !source && (
+          <Recovery
+            draft={initial}
+            account={account}
+            mail={mail}
+            visit={(id) => finish("close", id)}
+          />
+        )}
         {initial.delivery === "failed" && (
           <strong>{deliveryLabels.failed}</strong>
         )}

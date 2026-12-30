@@ -43,6 +43,58 @@ async function checkQuit(page: Page) {
   ).toBeVisible();
 }
 
+async function checkRecovery(page: Page, box: string) {
+  const origin = "http://127.0.0.1:18080";
+  const post = (path: string, data: object) =>
+    page.request.post(`${origin}/api/${path}`, {
+      data,
+      headers: { "X-OpenMail": "1" },
+    });
+  try {
+    const [mail] = await (
+      await page.request.get(`${origin}/api/mail/${box}`)
+    ).json();
+    const content = {
+      subject: `Восстановленный ответ: Re: ${mail.subject}`,
+      html: "Ответ",
+    };
+    const { id } = await (
+      await post(`letters/${box}/new`, { revision: 0, content })
+    ).json();
+    const path = `letters/${box}/${id}`;
+    await page.goto(origin + "/app");
+    const click = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await click("Черновики");
+    await page.getByText(content.subject, { exact: true }).click();
+    const dialog = page.locator("dialog.composer");
+    await expect(dialog.getByLabel("Кому")).toHaveValue("");
+    await click("Найти переписку по теме");
+    const match = dialog
+      .getByRole("region", { name: "Поиск переписки" })
+      .getByText(mail.subject, { exact: true });
+    await match.click();
+    await expect(page.locator("article h2")).toContainText(mail.subject);
+    await click("Черновики");
+    await page.getByText(content.subject, { exact: true }).click();
+    await click("Найти переписку по теме");
+    expect(
+      (
+        await post(path, {
+          revision: 1,
+          content: { ...content, html: "Из другой вкладки" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await dialog.getByLabel("Текст письма").fill("Не терять");
+    await match.click();
+    await expect(dialog.getByRole("status")).toHaveText("Не сохранено");
+    await expect(dialog.getByLabel("Текст письма")).toHaveText("Не терять");
+  } finally {
+    await page.close();
+  }
+}
+
 test("Новое письмо: форматирование, вложение, конфликт правок и EML", async ({
   page,
 }) => {
@@ -203,6 +255,9 @@ test("Новое письмо: форматирование, вложение, �
     const receipt = page.getByRole("dialog", { name: "Исходящие" });
     await expect(receipt).toContainText("План.txt");
     await expect(receipt.getByRole("textbox")).toHaveCount(0);
+    await test.step("Ответ из alpha.36: переход только после сохранения", async () => {
+      await checkRecovery(await page.context().newPage(), box);
+    });
     await test.step("Выход во время сохранения и конфликт правок", async () => {
       await page.goto(origin + "/app");
       await checkQuit(page);
