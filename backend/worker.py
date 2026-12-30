@@ -4,6 +4,7 @@ import secrets
 import threading
 import time
 from collections import Counter
+from html import escape
 from pathlib import Path
 
 from sqlalchemy import select
@@ -12,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 from .auth import now
 from .connector import AuthorizationExpired, FolderUnavailable
 from .db import accounts as a
-from .db import engine, events, memory
+from .db import engine, events, letters, memory
 from .db import messages as m
 from .intelligence import analyze
 from .mail_oauth import mailbox
@@ -278,6 +279,33 @@ def preserve_moves(c, account, scans, candidates):
         known[(epoch, uid)] = row
 
 
+def recover_reply(c, account, subject, draft):
+    """Keep saved text without guessing a recipient or linking a different message."""
+    title = "Восстановленный ответ: " + (" ".join((subject or "").split()) or "Без темы")
+    text = draft.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
+
+    def render(part):
+        return escape(part, quote=False).replace("\n", "<br>")
+
+    # A 12k plain reply can exceed the editor's 40k HTML limit after escaping.
+    parts = [render(text)]
+    if len(parts[0]) > 40000:
+        parts = [render(text[i : i + 6000]) for i in range(0, len(text), 6000)]
+    for i, body in enumerate(parts, 1):
+        suffix = f" ({i}/{len(parts)})" if len(parts) > 1 else ""
+        content = dict(to="", cc="", bcc="", references=[], subject=title[:480] + suffix, html=body)
+        c.execute(
+            letters.insert().values(
+                id=secrets.token_hex(16),
+                account=account,
+                content=content,
+                files=[],
+                revision=1,
+                updated=now(),
+            )
+        )
+
+
 def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
     for (old, uid), r in known.items():
         if old == epoch and uid in retained:
@@ -295,7 +323,14 @@ def reconcile(c, account, folder, known, epoch, flags, fresh, retained):
                 )
             )
         elif old != epoch or uid not in flags:
-            c.execute(m.delete().where(m.c.id == r.id))
+            # Capture the last committed edit atomically, after preserve_moves.
+            removed = c.execute(
+                m.delete()
+                .where(m.c.account == account, m.c.id == r.id)
+                .returning(m.c.subject, m.c.draft)
+            ).one_or_none()
+            if removed and removed.draft:
+                recover_reply(c, account, removed.subject, removed.draft)
         elif r.unread != flags[uid]:
             c.execute(m.update().where(m.c.id == r.id).values(unread=int(flags[uid])))
     for uid, item in fresh.items():

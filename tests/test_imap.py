@@ -345,7 +345,9 @@ def test_folder_isolation(stand, register):
     assert c.get("/api/me").json()["accounts"][0]["folders"]["SENT"] == "off"
 
 
-@pytest.mark.parametrize("case", ["move", "different", "duplicate", "retry", "legacy", "batch"])
+@pytest.mark.parametrize(
+    "case", ["move", "different", "duplicate", "retry", "legacy", "batch", "copy", "reset"]
+)
 def test_archive_continuity(stand, register, case):
     c = register[0]()
     box = c.post(
@@ -378,6 +380,13 @@ def test_archive_continuity(stand, register, case):
         assert stand["reads"] == 2
     stand["ids"] = []
     archive["ids"] = [5]
+    letters = "/api/letters/" + box
+    if case == "copy":
+        stand["ids"] = [1]
+        assert len(sync()) == 2
+        stand["ids"] = []
+    if case == "reset":
+        stand["epoch"] += 1
     if case == "batch":
         archive["ids"] = list(range(1, 27))
         archive["messages"] = {uid: stand["message"] + str(uid).encode() for uid in range(1, 26)}
@@ -393,10 +402,22 @@ def test_archive_continuity(stand, register, case):
         assert sync()[0]["draft"] == "Спасибо"
         archive["fail"] = False
     rows = sync()
-    if case in ("different", "duplicate"):
+    if case in ("different", "duplicate", "copy", "reset"):
         assert len(rows) == len(archive["ids"])
         assert all(r["id"] != mid and not r["draft"] for r in rows)
+        sync()
+        (saved,) = c.get(letters).json()
+        assert saved["delivery"] is None and saved["scheduled_at"] is None
+        path = letters + "/" + saved["id"]
+        draft = c.get(path).json()
+        assert draft["content"]["html"] == "Спасибо"
+        assert draft["content"]["subject"].startswith("Восстановленный ответ:")
+        assert not any(draft["content"][k] for k in ("to", "cc", "bcc", "references"))
+        assert not draft["files"]
+        assert register[0]("other@example.org").get(path).status_code == 404
+        assert c.post(path, json=dict(content=draft["content"], revision=1)).is_success
         return
+    assert not c.get(letters).json()
     (moved,) = rows
     assert (moved["folder"], moved["id"], moved["uid"], moved["unread"]) == ("ARCHIVE", mid, 5, 0)
     assert moved["draft"] == "Спасибо" and moved["task"] == "принято"
@@ -410,6 +431,35 @@ def test_archive_continuity(stand, register, case):
         "принято",
     )
     assert c.get("/api/memory/" + box).json()[0]["due"] == note["due"]
+
+
+@pytest.mark.parametrize("text", ["<b>Текст</b> &\nстрока", "&" * 12000])
+def test_recover_deleted_reply(stand, register, text):
+    from html import unescape
+
+    c = register[0]()
+    box = c.post(
+        "/api/accounts", json=dict(host="imap.example.org", login="test", password="test-secret")
+    ).json()
+    stand.update(ids=[1, 2])
+    assert worker.tick()
+    mid = c.get("/api/mail/" + box).json()[0]["id"]
+    assert c.post("/api/message/" + mid, json=dict(draft=text)).is_success
+    stand["ids"] = []
+    with engine.begin() as db:
+        db.execute(accounts.update().values(due=0))
+    assert worker.tick()
+    path = "/api/letters/" + box
+    rows = sorted(c.get(path).json(), key=lambda row: row["subject"])
+    assert len(rows) == (2 if len(text) == 12000 else 1)
+    restored = ""
+    for row in rows:
+        url = path + "/" + row["id"]
+        content = c.get(url).json()["content"]
+        assert "<b>" not in content["html"]
+        restored += unescape(content["html"].replace("<br>", "\n"))
+        assert c.post(url, json=dict(content=content, revision=1)).is_success
+    assert restored == text
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -448,6 +498,9 @@ def test_bulk_archive(stand, register, duplicate):
     if duplicate:
         moved = sync()
         assert not moved[101]["draft"] and not moved[153]["draft"]
+        path = "/api/letters/" + box
+        (saved,) = c.get(path).json()
+        assert c.get(path + "/" + saved["id"]).json()["content"]["html"] == "1"
     else:
         assert archive["reads"] == 52
         assert moved[101]["draft"] == "1"
