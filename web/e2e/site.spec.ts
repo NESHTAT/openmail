@@ -1,5 +1,30 @@
 import { expect, test, type Request } from "@playwright/test";
 
+test("Переключение языка сайта, новости и английское демо", async ({
+  page,
+}) => {
+  const origin = "http://127.0.0.1:18081";
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(origin + "/#news");
+  await page.getByRole("link", { name: "English" }).click();
+  await expect(page).toHaveURL(origin + "/en.html#news");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator("#news")).toContainText("A faster unified inbox");
+  await expect(page.locator("body")).not.toContainText(/[А-Яа-яЁё]/);
+  await page.getByText("Try the demo").click();
+  await page.getByRole("button", { name: "Invoice" }).click();
+  await expect(page.locator("#draft")).toHaveValue(/billing details/);
+  await page.getByRole("button", { name: "Meeting" }).click();
+  await expect(page.locator("#task")).toHaveText(
+    "Confirm attendance by Wednesday",
+  );
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("link", { name: "Русский" }).click();
+  await expect(page).toHaveURL(origin + "/#news");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ru");
+});
+
 test("Скачивание: система, архитектура, ручной выбор и мобильное демо", async ({
   page,
 }) => {

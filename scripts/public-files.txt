@@ -125,6 +125,7 @@ scripts/sign_mac.py
 scripts/smoke_desktop.py
 scripts/start.py
 site/arc.webp
+site/en.json
 site/index.html
 site/layers.webp
 site/loop.webp
